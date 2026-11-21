@@ -756,6 +756,121 @@ const parseFormButtonWidth = (value) => {
   return normalized === "medium" || normalized === "small" ? normalized : "wide";
 };
 
+function contactWebsiteHref(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return "";
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+const CONTACT_FIELDS = [
+  { key: "organization", label: "Organisation" },
+  { key: "street", label: "Gatuadress" },
+  { key: "postalCode", label: "Postnummer" },
+  { key: "city", label: "Ort" },
+  { key: "phone", label: "Tel.nummer" },
+  { key: "email", label: "E-post" },
+  { key: "website", label: "Hemsida" }
+];
+
+const emptyContact = () => ({
+  organization: "",
+  street: "",
+  postalCode: "",
+  city: "",
+  phone: "",
+  email: "",
+  website: "",
+  note: ""
+});
+
+function contactFromSections(sections) {
+  return {
+    organization: sections?.contactOrganization ?? "",
+    street: sections?.contactStreet ?? "",
+    postalCode: sections?.contactPostalCode ?? "",
+    city: sections?.contactCity ?? "",
+    phone: sections?.contactPhone ?? "",
+    email: sections?.contactEmail ?? "",
+    website: sections?.contactWebsite ?? "",
+    note: sections?.contactNote ?? ""
+  };
+}
+
+function contactHasDetails(contact) {
+  return (
+    CONTACT_FIELDS.some((field) => String(contact?.[field.key] || "").trim()) ||
+    Boolean(String(contact?.note || "").trim())
+  );
+}
+
+function formatContactPostalCode(value) {
+  const digits = String(value || "").replace(/\D/g, "").slice(0, 5);
+  if (digits.length <= 3) return digits;
+  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+}
+
+function ContactDetails({ contact }) {
+  const postalCode = String(contact?.postalCode || "").replace(/\D/g, "").slice(0, 5);
+  const city = String(contact?.city || "").trim();
+  const locality = [formatContactPostalCode(postalCode), city].filter(Boolean).join(" ");
+  const rows = CONTACT_FIELDS.filter((field) => field.key !== "postalCode" && field.key !== "city")
+    .map((field) => ({
+      ...field,
+      value: String(contact?.[field.key] || "").trim()
+    }))
+    .filter((row) => row.value);
+  const streetIndex = rows.findIndex((row) => row.key === "street");
+  if (locality) {
+    rows.splice(streetIndex >= 0 ? streetIndex + 1 : 0, 0, {
+      key: "locality",
+      label: postalCode && city ? "Postnummer och ort" : postalCode ? "Postnummer" : "Ort",
+      value: locality
+    });
+  }
+  const note = String(contact?.note || "").trim();
+  if (rows.length === 0 && !note) return null;
+  return (
+    <div className="contact-card">
+      {rows.length > 0 ? (
+        <dl className="contact-fields">
+          {rows.map((row) => {
+            let content = row.value;
+            if (row.key === "email" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.value)) {
+              content = <a href={`mailto:${row.value}`}>{row.value}</a>;
+            } else if (row.key === "phone") {
+              const tel = row.value.replace(/[^\d+]/g, "");
+              content = tel ? <a href={`tel:${tel}`}>{row.value}</a> : row.value;
+            } else if (row.key === "website") {
+              const href = contactWebsiteHref(row.value);
+              content = href ? (
+                <a href={href} target="_blank" rel="noreferrer">
+                  {row.value}
+                </a>
+              ) : (
+                row.value
+              );
+            }
+            return (
+              <div className="contact-row" key={row.key}>
+                <dt>{row.label}</dt>
+                <dd>{content}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : null}
+      {note ? <p className="contact-note">{note}</p> : null}
+    </div>
+  );
+}
+
 function PlaceCard({ address, description }) {
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -1283,7 +1398,8 @@ const FRONTPAGE_EDITOR_TABS = [
   { id: "speakers", label: "Personer" },
   { id: "partners", label: "Partner" },
   { id: "gallery", label: "Galleri" },
-  { id: "place", label: "Plats" }
+  { id: "place", label: "Plats" },
+  { id: "contact", label: "Kontakt" }
 ];
 
 function SectionVisibilityToggle({ name, checked, onChange, invertName, invertChecked }) {
@@ -1315,7 +1431,8 @@ const SECTION_ORDER_ACTIVE_FIELD = {
   partners: "showPartners",
   gallery: "showGallery",
   social: "showSocial",
-  place: "showPlace"
+  place: "showPlace",
+  contact: "showContact"
 };
 
 function SectionOrderStatus({ active }) {
@@ -4199,7 +4316,9 @@ const AdminPage = () => {
     invertGallery: false,
     invertPlace: false,
     invertFormButton: false,
-    invertSocial: false
+    invertSocial: false,
+    showContact: false,
+    invertContact: false
   });
   const [adminSectionLabels, setAdminSectionLabels] = useState({
     program: "",
@@ -4208,7 +4327,8 @@ const AdminPage = () => {
     faq: "",
     gallery: "",
     formButton: "",
-    social: ""
+    social: "",
+    contact: ""
   });
   const [adminFaqText, setAdminFaqText] = useState("");
   const [adminFaqCollapse, setAdminFaqCollapse] = useState(false);
@@ -4227,7 +4347,8 @@ const AdminPage = () => {
     iconShape: "rounded",
     caption: ""
   });
-  const DEFAULT_SECTION_ORDER = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place"];
+  const [adminContact, setAdminContact] = useState(emptyContact);
+  const DEFAULT_SECTION_ORDER = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place", "contact"];
   const [adminSectionOrder, setAdminSectionOrder] = useState([...DEFAULT_SECTION_ORDER]);
   const [adminFormFieldOrder, setAdminFormFieldOrder] = useState([]);
   const [pendingTheme, setPendingTheme] = useState("default");
@@ -5019,7 +5140,9 @@ const AdminPage = () => {
       invertGallery: data.sections?.invertGallery === true,
       invertPlace: data.sections?.invertPlace === true,
       invertFormButton: data.sections?.invertFormButton === true,
-      invertSocial: data.sections?.invertSocial === true
+      invertSocial: data.sections?.invertSocial === true,
+      showContact: data.sections?.showContact === true,
+      invertContact: data.sections?.invertContact === true
     });
     setAdminSectionOrder(mergeSectionOrder(data.sections?.sectionOrder, DEFAULT_SECTION_ORDER));
     setAdminSectionLabels({
@@ -5029,8 +5152,10 @@ const AdminPage = () => {
       faq: data.sections?.sectionLabelFaq ?? "",
       gallery: data.sections?.sectionLabelGallery ?? "",
       formButton: data.sections?.sectionLabelFormButton ?? "",
-      social: data.sections?.sectionLabelSocial ?? ""
+      social: data.sections?.sectionLabelSocial ?? "",
+      contact: data.sections?.sectionLabelContact ?? ""
     });
+    setAdminContact(contactFromSections(data.sections));
     setAdminSocial({
       instagramUrl: data.sections?.socialInstagramUrl ?? "",
       facebookUrl: data.sections?.socialFacebookUrl ?? "",
@@ -8271,6 +8396,15 @@ const AdminPage = () => {
     sectionLabelGallery: adminSectionLabels.gallery,
     sectionLabelFormButton: adminSectionLabels.formButton,
     sectionLabelSocial: adminSectionLabels.social,
+    sectionLabelContact: adminSectionLabels.contact,
+    contactOrganization: adminContact.organization,
+    contactStreet: adminContact.street,
+    contactPostalCode: adminContact.postalCode,
+    contactCity: adminContact.city,
+    contactPhone: adminContact.phone,
+    contactEmail: adminContact.email,
+    contactWebsite: adminContact.website,
+    contactNote: adminContact.note,
     faqText: adminFaqText,
     faqCollapse: adminFaqCollapse,
     speakersLayout: adminSpeakersLayout,
@@ -8410,6 +8544,22 @@ const AdminPage = () => {
     persistSocial(adminSocial);
   };
 
+  const saveAdminContact = (nextContact = adminContact) => {
+    putSectionsPayload(
+      buildSectionsPayload({
+        contactOrganization: nextContact.organization,
+        contactStreet: nextContact.street,
+        contactPostalCode: nextContact.postalCode,
+        contactCity: nextContact.city,
+        contactPhone: nextContact.phone,
+        contactEmail: nextContact.email,
+        contactWebsite: nextContact.website,
+        contactNote: nextContact.note
+      }),
+      "Kunde inte spara kontaktuppgifterna."
+    );
+  };
+
   const sectionOrderLabels = {
     text: "Eventbeskrivning",
     formButton: "Call to action",
@@ -8420,7 +8570,8 @@ const AdminPage = () => {
     partners: "Partner",
     gallery: "Galleri",
     social: "Sociala medier",
-    place: "Plats"
+    place: "Plats",
+    contact: "Kontakt"
   };
 
   const handleSectionOrderMove = (fromIndex, direction) => {
@@ -14173,6 +14324,8 @@ const AdminPage = () => {
             <p>Bilder från eventet. Rubriken kan bytas ut.</p>
             <h4>Plats</h4>
             <p>Adress och beskrivning. Använd adressförslagen (gata, nummer, ort) så att platsen blir tydlig.</p>
+            <h4>Kontakt</h4>
+            <p>Organisation, adress, telefon, e-post, hemsida och valfri text. Bara ifyllda fält visas.</p>
 
             <h3>3. Eventinställningar</h3>
             <p className="muted">
@@ -16532,16 +16685,7 @@ const AdminPage = () => {
               ) : null}
               {frontpageTab === "program" ? (
               <div>
-                <div
-                  className="section-header"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between"
-                  }}
-                >
+                <div className="section-header">
                   <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                     <h2>Program</h2>
                     <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
@@ -16840,6 +16984,141 @@ const AdminPage = () => {
               </div>
               ) : null}
 
+              {frontpageTab === "contact" ? (
+              <div>
+                <div className="section-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+                    <h2>Kontakt</h2>
+                    <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
+                      <input
+                        type="text"
+                        value={adminSectionLabels.contact || ""}
+                        onChange={(e) => handleSectionLabelChange("contact", e.target.value)}
+                        onBlur={saveAdminSectionLabels}
+                        placeholder="Byt ut rubriknamn"
+                        aria-label="Byt ut rubriknamn för Kontakt"
+                      />
+                    </label>
+                  </div>
+                  <SectionVisibilityToggle
+                    name="showContact"
+                    checked={adminSectionVisibility.showContact === true}
+                    invertName="invertContact"
+                    invertChecked={adminSectionVisibility.invertContact}
+                    onChange={handleSectionVisibilityChange}
+                  />
+                </div>
+                <p className="muted">Bara ifyllda fält visas på sidan. Om inget är ifyllt visas inte sektionen.</p>
+                <form
+                  className="admin-form contact-admin-fields"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    saveAdminContact();
+                    showToast("Kontaktuppgifterna är sparade.");
+                  }}
+                >
+                  {CONTACT_FIELDS.map((field) => {
+                    if (field.key === "city") return null;
+                    if (field.key === "postalCode") {
+                      return (
+                        <div className="field-row contact-postal-row" key="postal-city">
+                          <label className="field">
+                            <span className="field-label">Postnummer</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="postal-code"
+                              maxLength={5}
+                              placeholder="12345"
+                              aria-label="Postnummer, fem siffror"
+                              value={adminContact.postalCode || ""}
+                              onChange={(event) => {
+                                const postalCode = event.target.value.replace(/\D/g, "").slice(0, 5);
+                                setAdminContact((prev) => ({ ...prev, postalCode }));
+                              }}
+                              onBlur={(event) => {
+                                const postalCode = event.target.value.replace(/\D/g, "").slice(0, 5);
+                                const next = { ...adminContact, postalCode };
+                                setAdminContact(next);
+                                saveAdminContact(next);
+                              }}
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field-label">Ort</span>
+                            <input
+                              type="text"
+                              autoComplete="address-level2"
+                              value={adminContact.city || ""}
+                              onChange={(event) =>
+                                setAdminContact((prev) => ({ ...prev, city: event.target.value }))
+                              }
+                              onBlur={(event) => {
+                                const next = { ...adminContact, city: event.target.value };
+                                setAdminContact(next);
+                                saveAdminContact(next);
+                              }}
+                            />
+                          </label>
+                        </div>
+                      );
+                    }
+                    return (
+                    <label className="field" key={field.key}>
+                      <span className="field-label">{field.label}</span>
+                      <input
+                        type={field.key === "email" ? "email" : field.key === "phone" ? "tel" : "text"}
+                        value={adminContact[field.key] || ""}
+                        onChange={(event) =>
+                          setAdminContact((prev) => ({ ...prev, [field.key]: event.target.value }))
+                        }
+                        onBlur={(event) => {
+                          const next = { ...adminContact, [field.key]: event.target.value };
+                          setAdminContact(next);
+                          saveAdminContact(next);
+                        }}
+                      />
+                    </label>
+                    );
+                  })}
+                  <label className="field contact-note-field">
+                    <span className="field-label">Information</span>
+                    <textarea
+                      rows={4}
+                      value={adminContact.note || ""}
+                      onChange={(event) =>
+                        setAdminContact((prev) => ({ ...prev, note: event.target.value }))
+                      }
+                      onBlur={(event) => {
+                        const next = { ...adminContact, note: event.target.value };
+                        setAdminContact(next);
+                        saveAdminContact(next);
+                      }}
+                    />
+                  </label>
+                  <div className="admin-actions contact-note-field">
+                    <button className="button" type="submit">
+                      Spara
+                    </button>
+                  </div>
+                </form>
+                <div
+                  className="place-admin-preview"
+                  style={THEMES[pendingTheme] || THEMES[selectedEvent?.theme] || THEMES.default}
+                >
+                  <p className="place-admin-preview__label">Förhandsvisning</p>
+                  <div className="place-admin-preview__section">
+                    <h2>{adminSectionLabels.contact?.trim() || "Kontakt"}</h2>
+                    <ContactDetails contact={adminContact} />
+                    {CONTACT_FIELDS.every((field) => !String(adminContact[field.key] || "").trim()) &&
+                    !String(adminContact.note || "").trim() ? (
+                      <p className="muted">Inga uppgifter ifyllda.</p>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+              ) : null}
+
               {frontpageTab === "faq" ? (
               <div>
                 <div className="section-header">
@@ -16956,16 +17235,7 @@ const AdminPage = () => {
 
               {frontpageTab === "speakers" ? (
               <div>
-                <div
-                  className="section-header"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between"
-                  }}
-                >
+                <div className="section-header">
                   <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                     <h2>Personer</h2>
                     <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
@@ -17144,16 +17414,7 @@ const AdminPage = () => {
 
               {frontpageTab === "partners" ? (
               <div>
-                <div
-                  className="section-header"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between"
-                  }}
-                >
+                <div className="section-header">
                   <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                     <h2>Partner</h2>
                     <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
@@ -17302,16 +17563,7 @@ const AdminPage = () => {
 
               {frontpageTab === "gallery" ? (
               <div>
-                <div
-                  className="section-header"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between"
-                  }}
-                >
+                <div className="section-header">
                   <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                     <h2>Galleri</h2>
                     <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
@@ -19199,16 +19451,7 @@ const AdminPage = () => {
                 ) : null}
                 {eventSettingsTab === "social" ? (
               <div className="section">
-                <div
-                  className="section-header"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "1rem",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between"
-                  }}
-                >
+                <div className="section-header">
                   <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
                     <h2>Sociala medier</h2>
                     <label className="field" style={{ marginBottom: 0, maxWidth: "260px" }}>
@@ -19697,10 +19940,11 @@ function App() {
     iconShape: "rounded",
     caption: ""
   });
+  const [contact, setContact] = useState(emptyContact);
   const [eventSectionsLoaded, setEventSectionsLoaded] = useState(false);
   const translateMountedEventIdRef = useRef(null);
   const [formFieldOrder, setFormFieldOrder] = useState([]);
-  const publicDefaultSectionOrder = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place"];
+  const publicDefaultSectionOrder = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place", "contact"];
   const [sectionOrder, setSectionOrder] = useState([...publicDefaultSectionOrder]);
   const [programItems, setProgramItems] = useState([]);
   const [sectionLabels, setSectionLabels] = useState({
@@ -19710,7 +19954,8 @@ function App() {
     faq: "",
     gallery: "",
     formButton: "",
-    social: ""
+    social: "",
+    contact: ""
   });
   const [speakersLayout, setSpeakersLayout] = useState("grid");
   const [faqText, setFaqText] = useState("");
@@ -20233,7 +20478,8 @@ function App() {
       "partners",
       "gallery",
       "social",
-      "place"
+      "place",
+      "contact"
     ]);
     const visibleSince = new Map();
     const pending = new Map();
@@ -20377,6 +20623,7 @@ function App() {
       showGallery: data.sections?.showGallery === true,
       showFormButton: data.sections?.showFormButton === true,
       showSocial: data.sections?.showSocial === true,
+      showContact: data.sections?.showContact === true,
       invertText: data.sections?.invertText === true,
       invertProgram: data.sections?.invertProgram === true,
       invertFaq: data.sections?.invertFaq === true,
@@ -20386,6 +20633,7 @@ function App() {
       invertPlace: data.sections?.invertPlace === true,
       invertFormButton: data.sections?.invertFormButton === true,
       invertSocial: data.sections?.invertSocial === true,
+      invertContact: data.sections?.invertContact === true,
       translateDefaultLanguage: normalizeTranslateDefaultLanguage(data.sections?.translateDefaultLanguage)
     });
     setSocial({
@@ -20411,8 +20659,10 @@ function App() {
       faq: data.sections?.sectionLabelFaq ?? "",
       gallery: data.sections?.sectionLabelGallery ?? "",
       formButton: data.sections?.sectionLabelFormButton ?? "",
-      social: data.sections?.sectionLabelSocial ?? ""
+      social: data.sections?.sectionLabelSocial ?? "",
+      contact: data.sections?.sectionLabelContact ?? ""
     });
+    setContact(contactFromSections(data.sections));
     const mode = data.sections?.galleryMode;
     setGalleryMode(mode === "slideshow" || mode === "marquee" ? mode : "grid");
     setFormButtonWidth(parseFormButtonWidth(data.sections?.formButtonWidth));
@@ -21152,6 +21402,14 @@ function App() {
             <div className={sectionClass("invertPlace")} key="place" data-track-section="place">
               <h2>Plats</h2>
               <PlaceCard address={place.address} description={place.description} />
+            </div>
+          );
+        }
+        if (key === "contact" && sectionVisibility.showContact && contactHasDetails(contact)) {
+          return (
+            <div className={sectionClass("invertContact")} key="contact" data-track-section="contact">
+              <h2>{sectionLabels.contact?.trim() || "Kontakt"}</h2>
+              <ContactDetails contact={contact} />
             </div>
           );
         }

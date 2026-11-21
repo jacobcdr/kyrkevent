@@ -63,7 +63,8 @@ const SECTION_ATTENTION_LABELS = {
   partners: "Partner",
   gallery: "Galleri",
   social: "Sociala medier",
-  place: "Plats"
+  place: "Plats",
+  contact: "Kontakt"
 };
 
 function formatDayLabel(isoDate) {

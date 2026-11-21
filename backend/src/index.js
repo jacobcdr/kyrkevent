@@ -1336,10 +1336,21 @@ const defaultSectionVisibility = {
   invertGallery: false,
   invertPlace: false,
   invertFormButton: false,
-  invertSocial: false
+  invertSocial: false,
+  showContact: false,
+  sectionLabelContact: "",
+  contactOrganization: "",
+  contactStreet: "",
+  contactPostalCode: "",
+  contactCity: "",
+  contactPhone: "",
+  contactEmail: "",
+  contactWebsite: "",
+  contactNote: "",
+  invertContact: false
 };
 
-const DEFAULT_SECTION_ORDER = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place"];
+const DEFAULT_SECTION_ORDER = ["text", "formButton", "program", "faq", "form", "speakers", "partners", "gallery", "social", "place", "contact"];
 const VALID_SECTION_ORDER_KEYS = new Set(DEFAULT_SECTION_ORDER);
 const VALID_SPEAKERS_LAYOUTS = new Set(["grid", "list"]);
 const VALID_GALLERY_MODES = new Set(["grid", "slideshow", "marquee"]);
@@ -1398,7 +1409,10 @@ const EVENT_SECTIONS_SELECT = `
   social_icon_style, social_icon_shape, social_caption,
   faq_collapse,
   invert_text, invert_program, invert_faq, invert_speakers, invert_partners,
-  invert_gallery, invert_place, invert_form_button, invert_social
+  invert_gallery, invert_place, invert_form_button, invert_social,
+  show_contact, section_label_contact,
+  contact_organization, contact_street, contact_postal_code, contact_city,
+  contact_phone, contact_email, contact_website, contact_note, invert_contact
 `;
 
 function formatSectionsResponse(row, customIds = []) {
@@ -1451,7 +1465,18 @@ function formatSectionsResponse(row, customIds = []) {
     invertGallery: row.invert_gallery === true,
     invertPlace: row.invert_place === true,
     invertFormButton: row.invert_form_button === true,
-    invertSocial: row.invert_social === true
+    invertSocial: row.invert_social === true,
+    showContact: row.show_contact === true,
+    sectionLabelContact: row.section_label_contact ?? "",
+    contactOrganization: row.contact_organization ?? "",
+    contactStreet: row.contact_street ?? "",
+    contactPostalCode: row.contact_postal_code ?? "",
+    contactCity: row.contact_city ?? "",
+    contactPhone: row.contact_phone ?? "",
+    contactEmail: row.contact_email ?? "",
+    contactWebsite: row.contact_website ?? "",
+    contactNote: row.contact_note ?? "",
+    invertContact: row.invert_contact === true
   };
 }
 
@@ -3017,7 +3042,8 @@ const EVENT_SECTION_VIEW_KEYS = new Set([
   "partners",
   "gallery",
   "social",
-  "place"
+  "place",
+  "contact"
 ]);
 
 app.post("/events/:slug/section-views", sectionViewLimiter, async (req, res) => {
@@ -9709,7 +9735,18 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
     invertGallery,
     invertPlace,
     invertFormButton,
-    invertSocial
+    invertSocial,
+    showContact,
+    sectionLabelContact,
+    contactOrganization,
+    contactStreet,
+    contactPostalCode,
+    contactCity,
+    contactPhone,
+    contactEmail,
+    contactWebsite,
+    contactNote,
+    invertContact
   } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
@@ -9743,6 +9780,16 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
   const socialIconShapeNormalized = parseSocialIconShape(socialIconShape);
   const socialCaptionNormalized =
     typeof socialCaption === "string" ? socialCaption.trim().slice(0, 500) : "";
+  const trimContact = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+  const contactOrganizationNormalized = trimContact(contactOrganization, 200);
+  const contactStreetNormalized = trimContact(contactStreet, 200);
+  const contactPostalCodeNormalized = trimContact(contactPostalCode, 20).replace(/\D/g, "").slice(0, 5);
+  const contactCityNormalized = trimContact(contactCity, 120);
+  const contactPhoneNormalized = trimContact(contactPhone, 40);
+  const contactEmailNormalized = trimContact(contactEmail, 200);
+  const contactWebsiteNormalized = trimContact(contactWebsite, 500);
+  const contactNoteNormalized = trimContact(contactNote, 2000);
+  const labelContact = trimContact(sectionLabelContact, 120);
   try {
     const result = await pool.query(
       `
@@ -9755,11 +9802,14 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
            social_show_instagram, social_show_facebook, social_show_linkedin, social_icon_style, social_icon_shape, social_caption,
            faq_collapse,
            invert_text, invert_program, invert_faq, invert_speakers, invert_partners,
-           invert_gallery, invert_place, invert_form_button, invert_social)
+           invert_gallery, invert_place, invert_form_button, invert_social,
+           show_contact, section_label_contact, contact_organization, contact_street, contact_postal_code,
+           contact_city, contact_phone, contact_email, contact_website, contact_note, invert_contact)
         VALUES
           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
            $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41,
-           $42, $43, $44, $45, $46, $47, $48, $49, $50)
+           $42, $43, $44, $45, $46, $47, $48, $49, $50,
+           $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61)
         ON CONFLICT (event_id) DO UPDATE SET
           show_program = EXCLUDED.show_program,
           show_place = EXCLUDED.show_place,
@@ -9809,7 +9859,18 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
           invert_gallery = EXCLUDED.invert_gallery,
           invert_place = EXCLUDED.invert_place,
           invert_form_button = EXCLUDED.invert_form_button,
-          invert_social = EXCLUDED.invert_social
+          invert_social = EXCLUDED.invert_social,
+          show_contact = EXCLUDED.show_contact,
+          section_label_contact = EXCLUDED.section_label_contact,
+          contact_organization = EXCLUDED.contact_organization,
+          contact_street = EXCLUDED.contact_street,
+          contact_postal_code = EXCLUDED.contact_postal_code,
+          contact_city = EXCLUDED.contact_city,
+          contact_phone = EXCLUDED.contact_phone,
+          contact_email = EXCLUDED.contact_email,
+          contact_website = EXCLUDED.contact_website,
+          contact_note = EXCLUDED.contact_note,
+          invert_contact = EXCLUDED.invert_contact
         RETURNING ${EVENT_SECTIONS_SELECT}
       `,
       [
@@ -9862,7 +9923,18 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
         invertGallery === true,
         invertPlace === true,
         invertFormButton === true,
-        invertSocial === true
+        invertSocial === true,
+        showContact === true,
+        labelContact,
+        contactOrganizationNormalized,
+        contactStreetNormalized,
+        contactPostalCodeNormalized,
+        contactCityNormalized,
+        contactPhoneNormalized,
+        contactEmailNormalized,
+        contactWebsiteNormalized,
+        contactNoteNormalized,
+        invertContact === true
       ]
     );
     res.json({
@@ -14042,7 +14114,8 @@ const VISIT_REPORT_SECTION_LABELS = {
   partners: "Partner",
   gallery: "Galleri",
   social: "Sociala medier",
-  place: "Plats"
+  place: "Plats",
+  contact: "Kontakt"
 };
 
 const VISIT_REPORT_DEVICE_LABELS = {
@@ -15439,7 +15512,18 @@ const ensureBookingsTable = async () => {
       ADD COLUMN IF NOT EXISTS invert_gallery BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS invert_place BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS invert_form_button BOOLEAN NOT NULL DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS invert_social BOOLEAN NOT NULL DEFAULT FALSE
+      ADD COLUMN IF NOT EXISTS invert_social BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS show_contact BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS section_label_contact TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_organization TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_street TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_postal_code TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_city TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_phone TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_email TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_website TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS contact_note TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS invert_contact BOOLEAN NOT NULL DEFAULT FALSE
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS event_gallery_images (
