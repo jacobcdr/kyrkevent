@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Html5Qrcode } from "html5-qrcode";
+import QRCode from "qrcode";
 import {
   BarChart,
   Bar,
@@ -2645,6 +2646,34 @@ const getEventSlugFromPath = () => {
   const pathNorm = normalizePublicPath(window.location.pathname);
   const match = pathNorm.match(/^\/e\/([^/]+)(?:\/en)?$/);
   return match ? decodeURIComponent(match[1]) : null;
+};
+
+const CheckInLinkQr = ({ url }) => {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    if (!url) {
+      setSrc("");
+      return undefined;
+    }
+    QRCode.toDataURL(url, { margin: 1, width: 180, errorCorrectionLevel: "M" })
+      .then((dataUrl) => {
+        if (!cancelled) setSrc(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setSrc("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+  if (!src) return null;
+  return (
+    <figure className="admin-checkin-access-qr-wrap">
+      <img className="admin-checkin-access-qr" src={src} alt="QR-kod till incheckningslänken" />
+      <figcaption className="muted">Skanna för att ange pinkod</figcaption>
+    </figure>
+  );
 };
 
 const CopyEventUrlButton = ({ url }) => {
@@ -15154,19 +15183,21 @@ const AdminPage = () => {
               {checkInAccessError ? <p className="admin-error">{checkInAccessError}</p> : null}
               {checkInAccess ? (
                 <>
-                  <label className="field admin-checkin-access-link">
-                    <span className="field-label">Länk</span>
-                    <div className="field-with-action field-with-copy">
-                      <input
-                        type="text"
-                        readOnly
-                        size={`${window.location.origin}${checkInAccess.path}`.length}
-                        value={`${window.location.origin}${checkInAccess.path}`}
-                        aria-label="Länk till incheckning"
-                      />
-                      <CopyEventUrlButton url={`${window.location.origin}${checkInAccess.path}`} />
-                    </div>
-                  </label>
+                  <div className="admin-checkin-access-link-block">
+                    <label className="field admin-checkin-access-link">
+                      <span className="field-label">Länk</span>
+                      <div className="field-with-action field-with-copy">
+                        <input
+                          type="text"
+                          readOnly
+                          size={`${window.location.origin}${checkInAccess.path}`.length}
+                          value={`${window.location.origin}${checkInAccess.path}`}
+                          aria-label="Länk till incheckning"
+                        />
+                        <CopyEventUrlButton url={`${window.location.origin}${checkInAccess.path}`} />
+                      </div>
+                    </label>
+                  </div>
                   <div className="admin-checkin-access-pin">
                     <span className="field-label">Pinkod</span>
                     <strong>{checkInAccess.pin}</strong>
@@ -15177,6 +15208,7 @@ const AdminPage = () => {
                       ? "Länken är låst efter 10 felaktiga försök. Skapa en ny länk och pinkod."
                       : `${checkInAccess.attemptsLeft} försök kvar innan länken låses. En lyckad inloggning nollställer räknaren.`}
                   </p>
+                  <CheckInLinkQr url={`${window.location.origin}${checkInAccess.path}`} />
                   <button
                     type="button"
                     className="button admin-checkin-access-regenerate"
@@ -15307,6 +15339,9 @@ const AdminPage = () => {
 
           {token && selectedEventId && adminSection === "bookings" ? (
             <div className="section admin-bookings">
+              {selectedEvent?.name ? (
+                <h2 className="admin-bookings-event-name">{selectedEvent.name}</h2>
+              ) : null}
               <div className="admin-event-url-row">
                 <label className="field">
                   <span className="field-label">Sidans URL</span>
@@ -21905,7 +21940,7 @@ function App() {
             loading="lazy"
           />
         </a>
-        <div className="public-host-footer-text">Sidan hostas av kyrkevent.se</div>
+        <div className="public-host-footer-text">Denna sida är skapad med kyrkevent.se - Anmälningar för Event och Kultur</div>
       </footer>
 
       {showTermsInfo ? (
