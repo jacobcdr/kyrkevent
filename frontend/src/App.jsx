@@ -2931,10 +2931,7 @@ const LandingPage = ({ initialSection = "" }) => {
         )}
       </section>
       <section className="landing-example" aria-labelledby="landing-example-heading">
-        <h2 id="landing-example-heading">Så här kan en anmälningssida se ut</h2>
-        <p className="landing-intro">
-          Ett exempel på sidan deltagaren möter, med information om eventet och anmälan.
-        </p>
+        <h2 id="landing-example-heading">Så här kan din anmälningssida se ut</h2>
         <video
           className="landing-example-video"
           src="/webmobpress.mp4"
@@ -2944,6 +2941,19 @@ const LandingPage = ({ initialSection = "" }) => {
           playsInline
           preload="auto"
           aria-label="Exempel på en anmälningssida"
+        />
+        <h2 id="landing-stats-heading" className="landing-example-follow">
+          Statistik över dina bokningar
+        </h2>
+        <img
+          className="landing-example-shot"
+          src="/stat1.png"
+          alt="Biljettstatistik och incheckning"
+        />
+        <img
+          className="landing-example-shot"
+          src="/bokningar.png"
+          alt="Bokningslista med intäkter och deltagare"
         />
       </section>
       <LandingDetails />

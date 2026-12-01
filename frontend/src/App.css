@@ -349,6 +349,24 @@ body:has(.landing-page) {
   box-shadow: 0 2px 12px rgba(51, 65, 85, 0.08);
 }
 
+.landing-example h2.landing-example-follow {
+  margin-top: 2.5rem;
+}
+
+.landing-example-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(51, 65, 85, 0.08);
+}
+
+.landing-example-shot + .landing-example-shot {
+  margin-top: 1.25rem;
+}
+
 .landing-pricing-title {
   font-size: 1.5rem;
   font-weight: 700;
