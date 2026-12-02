@@ -1067,6 +1067,8 @@ const FORM_FIELD_TYPES = [
 ];
 
 const isOptionListField = (type) => type === "checkbox_multi" || type === "select" || type === "radio";
+const canIncludeFieldInConfirmation = (type) =>
+  type === "checkbox" || type === "checkbox_multi" || type === "select" || type === "radio";
 const optionListLimit = (type) => (type === "select" ? 50 : 20);
 
 const formFieldTypeLabel = (type) =>
@@ -4402,6 +4404,8 @@ const AdminPage = () => {
   const [systemStatusLoading, setSystemStatusLoading] = useState(false);
   const [homeVisitorRange, setHomeVisitorRange] = useState(() => visitorRangeForDays(7));
   const [homeVisitorPreset, setHomeVisitorPreset] = useState("7d");
+  const [footerClickRange, setFooterClickRange] = useState(() => visitorRangeForDays(30));
+  const [footerClickPreset, setFooterClickPreset] = useState("30d");
   const [eventVisitorRange, setEventVisitorRange] = useState(() => visitorRangeForDays(30));
   const [eventVisitorOrg, setEventVisitorOrg] = useState("");
   const [eventVisitorEvent, setEventVisitorEvent] = useState("");
@@ -4463,6 +4467,7 @@ const AdminPage = () => {
     if (!authToken) return;
     const home = ranges?.home || homeVisitorRange;
     const events = ranges?.events || eventVisitorRange;
+    const footer = ranges?.footer || footerClickRange;
     setVisitorStatsLoading(true);
     setVisitorStatsError("");
     try {
@@ -4471,6 +4476,8 @@ const AdminPage = () => {
       if (home?.to) params.set("homeTo", home.to);
       if (events?.from) params.set("eventFrom", events.from);
       if (events?.to) params.set("eventTo", events.to);
+      if (footer?.from) params.set("footerFrom", footer.from);
+      if (footer?.to) params.set("footerTo", footer.to);
       const response = await fetch(`${API_BASE}/admin/visitor-stats?${params.toString()}`, {
         headers: { Authorization: `Bearer ${authToken}` }
       });
@@ -4522,6 +4529,11 @@ const AdminPage = () => {
         : formatVisitorChartName(point.label, homeVisitorGranularity),
     label: point.label,
     uniqueCount: point.uniqueCount || 0,
+    count: point.count || 0
+  }));
+  const footerClickChart = (visitorStats?.emailFooter?.series || []).map((point) => ({
+    name: formatVisitorChartName(point.label, "day"),
+    label: point.label,
     count: point.count || 0
   }));
   const homeLocationRows = (() => {
@@ -4615,6 +4627,7 @@ const AdminPage = () => {
     label: "",
     fieldType: "",
     required: false,
+    includeInConfirmation: false,
     options: ["", ""],
     maxChoices: 1,
     minChoices: 0
@@ -4623,6 +4636,7 @@ const AdminPage = () => {
   const [editingCustomFieldLabel, setEditingCustomFieldLabel] = useState("");
   const [editingCustomFieldVisible, setEditingCustomFieldVisible] = useState(true);
   const [editingCustomFieldRequired, setEditingCustomFieldRequired] = useState(false);
+  const [editingCustomFieldIncludeInConfirmation, setEditingCustomFieldIncludeInConfirmation] = useState(false);
   const [editingCustomFieldOptions, setEditingCustomFieldOptions] = useState(["", ""]);
   const [editingCustomFieldMaxChoices, setEditingCustomFieldMaxChoices] = useState(1);
   const [editingCustomFieldMinChoices, setEditingCustomFieldMinChoices] = useState(0);
@@ -8647,6 +8661,9 @@ const AdminPage = () => {
       if (fieldType === "paragraph") {
         next.required = false;
       }
+      if (!canIncludeFieldInConfirmation(fieldType)) {
+        next.includeInConfirmation = false;
+      }
       if (isOptionListField(fieldType) && (!Array.isArray(prev.options) || prev.options.length < 2)) {
         next.options = ["", ""];
         next.maxChoices = 1;
@@ -8760,14 +8777,25 @@ const AdminPage = () => {
           maxChoices:
             customFieldForm.fieldType === "checkbox_multi" ? Number(customFieldForm.maxChoices) : undefined,
           minChoices:
-            customFieldForm.fieldType === "checkbox_multi" ? Number(customFieldForm.minChoices) : undefined
+            customFieldForm.fieldType === "checkbox_multi" ? Number(customFieldForm.minChoices) : undefined,
+          includeInConfirmation:
+            canIncludeFieldInConfirmation(customFieldForm.fieldType) &&
+            customFieldForm.includeInConfirmation === true
         })
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || "Custom field save failed");
       }
-      setCustomFieldForm({ label: "", fieldType: "", required: false, options: ["", ""], maxChoices: 1, minChoices: 0 });
+      setCustomFieldForm({
+        label: "",
+        fieldType: "",
+        required: false,
+        includeInConfirmation: false,
+        options: ["", ""],
+        maxChoices: 1,
+        minChoices: 0
+      });
       await loadAdminCustomFields(token, selectedEventId);
     };
     saveField().catch((error) => setError(error.message || "Kunde inte spara fältet."));
@@ -8928,6 +8956,9 @@ const AdminPage = () => {
     setEditingCustomFieldRequired(
       field.field_type === "paragraph" || field.field_type === "linebreak" ? false : field.is_required === true
     );
+    setEditingCustomFieldIncludeInConfirmation(
+      canIncludeFieldInConfirmation(field.field_type) && field.include_in_confirmation === true
+    );
     const options = Array.isArray(field.options) && field.options.length >= 2 ? [...field.options] : ["", ""];
     const storedMin = Math.min(Math.max(0, Number(field.min_choices) || 0), options.length);
     const minChoices =
@@ -8945,6 +8976,7 @@ const AdminPage = () => {
     setEditingCustomFieldLabel("");
     setEditingCustomFieldVisible(true);
     setEditingCustomFieldRequired(false);
+    setEditingCustomFieldIncludeInConfirmation(false);
     setEditingCustomFieldOptions(["", ""]);
     setEditingCustomFieldMaxChoices(1);
     setEditingCustomFieldMinChoices(0);
@@ -9013,6 +9045,9 @@ const AdminPage = () => {
               : field.field_type === "checkbox_multi"
                 ? Number(minChoices) >= 1
                 : editingCustomFieldRequired,
+          includeInConfirmation:
+            canIncludeFieldInConfirmation(field.field_type) &&
+            editingCustomFieldIncludeInConfirmation === true,
           options,
           maxChoices,
           minChoices
@@ -12278,6 +12313,96 @@ const AdminPage = () => {
                   ) : null}
                 </section>
                 <section className="admin-visitor-block">
+                  <h3 className="admin-subsection-title">Klick i bekräftelsemail</h3>
+                  <p className="muted">
+                    Antal klick på länken till kyrkevent.se längst ner i bekräftelsemailet. Klicket räknas och besökaren skickas vidare till sidan.
+                  </p>
+                  <div className="event-analytics-chips" role="group" aria-label="Datum för mailklick">
+                    {HOME_VISITOR_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`event-analytics-chip${footerClickPreset === preset.id ? " is-active" : ""}`}
+                        onClick={() => {
+                          const next = visitorRangeForDays(preset.days);
+                          setFooterClickPreset(preset.id);
+                          setFooterClickRange(next);
+                          if (token) loadVisitorStats(token, { footer: next });
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    className="admin-form admin-visitor-filters"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setFooterClickPreset("custom");
+                      if (token) loadVisitorStats(token, { footer: footerClickRange });
+                    }}
+                  >
+                    <label className="field">
+                      <span className="field-label">Från datum</span>
+                      <input
+                        type="date"
+                        value={footerClickRange.from}
+                        onChange={(event) => {
+                          setFooterClickPreset("custom");
+                          setFooterClickRange((prev) => ({ ...prev, from: event.target.value }));
+                        }}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Till datum</span>
+                      <input
+                        type="date"
+                        value={footerClickRange.to}
+                        onChange={(event) => {
+                          setFooterClickPreset("custom");
+                          setFooterClickRange((prev) => ({ ...prev, to: event.target.value }));
+                        }}
+                      />
+                    </label>
+                    <button type="submit" className="button" disabled={visitorStatsLoading || !token}>
+                      {visitorStatsLoading ? "Laddar..." : "Visa"}
+                    </button>
+                  </form>
+                  {visitorStats?.emailFooter ? (
+                    <>
+                      <div className="admin-system-status-grid">
+                        <div className="admin-system-stat-card">
+                          <span className="admin-system-stat-label">Klick i perioden</span>
+                          <strong>{Number(visitorStats.emailFooter.clicks || 0).toLocaleString("sv-SE")}</strong>
+                        </div>
+                        <div className="admin-system-stat-card">
+                          <span className="admin-system-stat-label">Klick totalt</span>
+                          <strong>{Number(visitorStats.emailFooter.totalClicks || 0).toLocaleString("sv-SE")}</strong>
+                        </div>
+                      </div>
+                      {footerClickChart.some((point) => point.count > 0) ? (
+                        <div className="event-analytics-chart-wrap admin-visitor-chart">
+                          <ResponsiveContainer width="100%" height={220}>
+                            <BarChart data={footerClickChart} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                              <XAxis dataKey="name" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+                              <YAxis allowDecimals={false} tick={{ fontSize: 12 }} width={36} />
+                              <Tooltip
+                                formatter={(value) => [Number(value || 0).toLocaleString("sv-SE"), "Klick"]}
+                              />
+                              <Bar dataKey="count" fill="var(--accent)" radius={[4, 4, 0, 0]} name="Klick" />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <p className="muted">Inga klick i valt intervall.</p>
+                      )}
+                    </>
+                  ) : visitorStatsLoading ? (
+                    <p className="muted">Laddar klick…</p>
+                  ) : null}
+                </section>
+                <section className="admin-visitor-block">
                   <h3 className="admin-subsection-title">Aktiva event</h3>
                   <p className="muted">
                     Unika besökare per event som inte är avslutat. Filtrera på organisation, event och datum.
@@ -14434,6 +14559,11 @@ const AdminPage = () => {
               <li>
                 <strong>Informations text och radbrytning</strong> – text som bara visas på formuläret, respektive en tom rad som delar upp fälten.
                 De sparar inget svar och syns inte i bokningslistan.
+              </li>
+              <li>
+                <strong>Bekräftelsemail</strong> – för checkbox, checkbox flerval, radioknappar och rullgardinsmeny kan du kryssa i
+                ”Inkludera information i bekräftelsemail”. Det valda alternativet läggs då under välkomsttexten i bekräftelsen.
+                För andra fälttyper är valet inaktivt.
               </li>
               <li>
                 <strong>Ordning</strong> – ändras med pilarna i listan eller genom att dra fälten i förhandsvisningen. De flesta fält kan ligga två i bredd.
@@ -17989,7 +18119,7 @@ const AdminPage = () => {
                 <h2>Text i bekräftelsemail</h2>
                 <p className="field-hint" style={{ marginBottom: "0.5rem" }}>
                   Den här texten läggs till längst ned i bekräftelsemailet vid anmälan – både för
-                  gratisanmälningar och biljetter med pris.
+                  gratisanmälningar och biljetter med pris. Formulärval som du inkluderar visas direkt under texten.
                 </p>
                 <label className="field">
                   <span className="field-label">Tillvalstext</span>
@@ -18557,18 +18687,33 @@ const AdminPage = () => {
                       </p>
                     </div>
                   ) : null}
-                  {customFieldForm.fieldType === "checkbox_multi" ? null : (
-                  <label className="field checkbox-field">
-                    <span className="field-label">Obligatoriskt</span>
-                    <input
-                      name="required"
-                      type="checkbox"
-                      checked={customFieldForm.required}
-                      onChange={handleCustomFieldFormChange}
-                      disabled={customFieldForm.fieldType === "paragraph" || customFieldForm.fieldType === "linebreak"}
-                    />
-                  </label>
-                  )}
+                  <div className="field-flag-row">
+                    {customFieldForm.fieldType === "checkbox_multi" ? null : (
+                    <label className={`field checkbox-field${customFieldForm.fieldType === "paragraph" || customFieldForm.fieldType === "linebreak" ? " is-disabled" : ""}`}>
+                      <span className="field-label">Obligatoriskt</span>
+                      <input
+                        name="required"
+                        type="checkbox"
+                        checked={customFieldForm.required}
+                        onChange={handleCustomFieldFormChange}
+                        disabled={customFieldForm.fieldType === "paragraph" || customFieldForm.fieldType === "linebreak"}
+                      />
+                    </label>
+                    )}
+                    <label className={`field checkbox-field${!canIncludeFieldInConfirmation(customFieldForm.fieldType) ? " is-disabled" : ""}`}>
+                      <span className="field-label">Inkludera information i bekräftelsemail</span>
+                      <input
+                        name="includeInConfirmation"
+                        type="checkbox"
+                        checked={
+                          canIncludeFieldInConfirmation(customFieldForm.fieldType) &&
+                          customFieldForm.includeInConfirmation
+                        }
+                        onChange={handleCustomFieldFormChange}
+                        disabled={!canIncludeFieldInConfirmation(customFieldForm.fieldType)}
+                      />
+                    </label>
+                  </div>
                   <div className="admin-actions">
                     <button className="button" type="submit">
                       Lägg till
@@ -18588,6 +18733,7 @@ const AdminPage = () => {
                           <th>Typ</th>
                           <th>Visa</th>
                           <th>Obligatoriskt</th>
+                          <th>Inkludera i mail</th>
                           <th></th>
                         </tr>
                       </thead>
@@ -18775,6 +18921,26 @@ const AdminPage = () => {
                                 )}
                               </td>
                               <td>
+                                {String(editingCustomFieldId) === String(field.id) ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={
+                                      canIncludeFieldInConfirmation(field.field_type) &&
+                                      editingCustomFieldIncludeInConfirmation
+                                    }
+                                    onChange={(event) =>
+                                      setEditingCustomFieldIncludeInConfirmation(event.target.checked)
+                                    }
+                                    disabled={!canIncludeFieldInConfirmation(field.field_type)}
+                                    aria-label="Inkludera information i bekräftelsemail"
+                                  />
+                                ) : canIncludeFieldInConfirmation(field.field_type) ? (
+                                  field.include_in_confirmation ? "Ja" : "Nej"
+                                ) : (
+                                  "–"
+                                )}
+                              </td>
+                              <td>
                                 <div className="program-actions">
                                   {String(editingCustomFieldId) === String(field.id) ? (
                                     <>
@@ -18847,7 +19013,7 @@ const AdminPage = () => {
                         ) : (
                           <label className="field">
                             <span className="field-label">{base.label}</span>
-                            <input type="text" disabled tabIndex={-1} placeholder={base.key === "discountCode" ? "Ange kod" : ""} />
+                            <input type="text" disabled tabIndex={-1} placeholder={base.key === "discountCode" ? "Ange rabattkod" : ""} />
                           </label>
                         );
                       return (
@@ -21481,21 +21647,21 @@ function App() {
             const renderDiscount = () =>
               sectionVisibility.showDiscountCode && prices.length > 0 ? (
                 <div className="field discount-field">
-                  <span className="field-label">Kod</span>
+                  <span className="field-label">Rabattkod</span>
                   <div className="field-with-action">
                     <input
                       name="discountCode"
                       type="text"
                       value={form.discountCode}
                       onChange={handleChange}
-                      placeholder="Ange kod"
+                      placeholder="Ange rabattkod"
                     />
                     <button
                       type="button"
                       className="button button-outline button-small"
                       onClick={handleApplyDiscountCode}
                     >
-                      Använd kod
+                      Använd rabattkod
                     </button>
                   </div>
                   {cartDiscountCode ? (
@@ -21896,9 +22062,9 @@ function App() {
                               {serviceFeeCart.toLocaleString("sv-SE")} kr
                             </div>
                           ) : null}
-                          <div>
+                          <div className="booking-cart-payable">
                             <strong>Att betala:</strong>{" "}
-                            {payableTotal.toLocaleString("sv-SE")} kr
+                            <strong>{payableTotal.toLocaleString("sv-SE")} kr</strong>
                           </div>
                         </>
                       );

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isIndexablePath } from "./siteSeo.js";
@@ -144,12 +145,47 @@ async function eventHtml(req, match) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    const urlPath = String(req.url || "/").split("?")[0];
+    if (urlPath === "/go/site") {
+      const apiBase = readApiBase();
+      if (!apiBase) {
+        res.writeHead(302, { Location: "https://www.kyrkevent.se" });
+        res.end();
+        return;
+      }
+      const target = new URL(req.url || "/go/site", `${apiBase}/`);
+      const transport = target.protocol === "https:" ? https : http;
+      const proxyReq = transport.request(
+        target,
+        {
+          method: req.method === "HEAD" ? "HEAD" : "GET",
+          headers: {
+            "user-agent": req.headers["user-agent"] || "",
+            purpose: req.headers.purpose || "",
+            "sec-purpose": req.headers["sec-purpose"] || ""
+          }
+        },
+        (proxyRes) => {
+          const headers = {};
+          if (proxyRes.headers.location) headers.Location = proxyRes.headers.location;
+          res.writeHead(proxyRes.statusCode || 302, headers);
+          proxyRes.pipe(res);
+        }
+      );
+      proxyReq.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(302, { Location: "https://www.kyrkevent.se" });
+        }
+        res.end();
+      });
+      proxyReq.end();
+      return;
+    }
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { Allow: "GET, HEAD" });
       res.end();
       return;
     }
-    const urlPath = String(req.url || "/").split("?")[0];
     const staticFile = resolveStaticFile(urlPath);
     if (staticFile && fs.existsSync(staticFile) && fs.statSync(staticFile).isFile()) {
       const cacheControl = urlPath.startsWith("/assets/")

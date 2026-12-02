@@ -285,7 +285,8 @@ ALTER TABLE event_custom_fields
   ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT TRUE,
   ADD COLUMN IF NOT EXISTS choice_options TEXT NOT NULL DEFAULT '[]',
   ADD COLUMN IF NOT EXISTS max_choices INTEGER,
-  ADD COLUMN IF NOT EXISTS min_choices INTEGER NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS min_choices INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS include_in_confirmation BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS event_page_views (
   event_id INTEGER PRIMARY KEY,
@@ -486,6 +487,15 @@ CREATE INDEX IF NOT EXISTS idx_social_link_clicks_event_platform
 
 CREATE INDEX IF NOT EXISTS idx_social_link_clicks_event_clicked
   ON social_link_clicks (event_id, clicked_at DESC);
+
+CREATE TABLE IF NOT EXISTS email_footer_clicks (
+  id BIGSERIAL PRIMARY KEY,
+  event_id INTEGER,
+  clicked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_footer_clicks_clicked
+  ON email_footer_clicks (clicked_at DESC);
 
 CREATE TABLE IF NOT EXISTS event_checkin_access (
   event_id INTEGER PRIMARY KEY,

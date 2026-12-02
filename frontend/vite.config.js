@@ -65,6 +65,7 @@ export default defineConfig({
       "/speakers": "http://localhost:3001",
       "/partners": "http://localhost:3001",
       "/uploads": "http://localhost:3001",
+      "/go": "http://localhost:3001",
       "/demo-request": "http://localhost:3001",
       "/site/view": "http://localhost:3001",
       "/admin": {

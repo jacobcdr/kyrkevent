@@ -2369,6 +2369,11 @@ body.public-event-body {
   font-size: 0.95rem;
 }
 
+.booking-cart-payable {
+  margin-top: 0.35rem;
+  font-size: 1.15rem;
+}
+
 .link-button {
   border: none;
   padding: 0;
@@ -2780,6 +2785,28 @@ fieldset.field {
   align-items: center;
   gap: 0.75rem;
   grid-column: 1 / -1;
+}
+
+.field-flag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.75rem;
+  grid-column: 1 / -1;
+}
+
+.field-flag-row .checkbox-field {
+  grid-column: auto;
+  width: auto;
+  margin: 0;
+}
+
+.checkbox-field.is-disabled {
+  opacity: 0.55;
+}
+
+.checkbox-field input:disabled {
+  cursor: not-allowed;
 }
 
 .section-order-list {

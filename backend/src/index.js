@@ -543,6 +543,15 @@ const partnerClickLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false
 });
+const emailFooterClickLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: false,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.redirect(302, "https://www.kyrkevent.se");
+  }
+});
 const demoTokenLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
@@ -1604,7 +1613,37 @@ const normalizeCustomFieldType = (value) => {
   return "text";
 };
 
-const CUSTOM_FIELD_COLUMNS = "id, label, field_type, is_required, is_visible, choice_options, max_choices, min_choices";
+const CUSTOM_FIELD_COLUMNS = "id, label, field_type, is_required, is_visible, choice_options, max_choices, min_choices, include_in_confirmation";
+
+const CONFIRMATION_CHOICE_TYPES = new Set(["checkbox", "checkbox_multi", "radio", "select"]);
+
+const buildConfirmationChoiceLines = (fields, customFields) => {
+  const values = new Map(
+    (Array.isArray(customFields) ? customFields : []).map((entry) => [String(entry?.id), entry?.value])
+  );
+  const lines = [];
+  for (const field of Array.isArray(fields) ? fields : []) {
+    if (field?.include_in_confirmation !== true) continue;
+    if (!CONFIRMATION_CHOICE_TYPES.has(field.field_type)) continue;
+    const label = String(field.label || "").replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    const value = values.get(String(field.id));
+    if (field.field_type === "checkbox") {
+      if (value === true) lines.push(label);
+      continue;
+    }
+    if (field.field_type === "checkbox_multi") {
+      const picked = Array.isArray(value)
+        ? value.map((item) => String(item || "").replace(/\s+/g, " ").trim()).filter(Boolean)
+        : [];
+      if (picked.length) lines.push(`${label}: ${picked.join(", ")}`);
+      continue;
+    }
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    if (text) lines.push(`${label}: ${text}`);
+  }
+  return lines;
+};
 
 const parseChoiceOptions = (value, optionLimit = 20) => {
   let list = value;
@@ -1667,7 +1706,9 @@ const formatCustomField = (row) => {
     is_visible: row.is_visible,
     options,
     max_choices: maxChoices,
-    min_choices: minChoices
+    min_choices: minChoices,
+    include_in_confirmation:
+      CONFIRMATION_CHOICE_TYPES.has(row.field_type) && row.include_in_confirmation === true
   };
 };
 
@@ -1797,6 +1838,7 @@ const buildReceiptEmail = ({
   orderNumber: orderNumberPayload,
   eventHasPrices: eventHasPricesPayload,
   eventConfirmationNote,
+  confirmationChoices,
   vatExempt: vatExemptPayload,
   vatRatePercent: vatRatePercentPayload
 }) => {
@@ -1833,6 +1875,16 @@ const buildReceiptEmail = ({
         .join("<br/>")
     : "";
 
+  const confirmationChoiceLines = Array.isArray(confirmationChoices)
+    ? confirmationChoices.map((line) => String(line || "").trim()).filter(Boolean)
+    : [];
+  const confirmationChoicesText = confirmationChoiceLines.length
+    ? ["Dina val i anmälan:", ...confirmationChoiceLines, ""]
+    : [];
+  const confirmationChoicesHtml = confirmationChoiceLines.length
+    ? `<p><strong>Dina val i anmälan:</strong><br/>${confirmationChoiceLines.map((line) => escapeHtml(line)).join("<br/>")}</p>`
+    : "";
+
   const eventHasPrices = eventHasPricesPayload !== false;
   const hasPrice =
     eventHasPrices &&
@@ -1844,6 +1896,7 @@ const buildReceiptEmail = ({
       `Hej ${name || ""}!`,
       "",
       ...(confirmationNote ? [confirmationNote, ""] : []),
+      ...confirmationChoicesText,
       eventName ? `Tack för din anmälan till ${eventName}.` : "Tack för din anmälan.",
       "",
       `Ordernummer: ${orderNumber}`,
@@ -1860,6 +1913,7 @@ const buildReceiptEmail = ({
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${name || ""}!</p>
       ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationChoicesHtml}
       <p>${eventName ? `Tack för din anmälan till <strong>${eventName}</strong>.` : "Tack för din anmälan."}</p>
       <table style="border-collapse: collapse; width: 100%; max-width: 520px;">
         <tbody>
@@ -1907,6 +1961,7 @@ const buildReceiptEmail = ({
     `Hej ${name || ""}!`,
     "",
     ...(confirmationNote ? [confirmationNote, ""] : []),
+    ...confirmationChoicesText,
     eventName ? `Tack för din bokning till ${eventName}. Här är ditt kvitto:` : "Tack för din bokning. Här är ditt kvitto:",
     "",
     `Ordernummer: ${orderNumber}`,
@@ -1956,6 +2011,7 @@ const buildReceiptEmail = ({
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${name || ""}!</p>
       ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationChoicesHtml}
       <p>Tack för din bokning. Här är ditt kvitto för hela bokningen (har du flera biljetter, är de inkluderade i kvittot nedan):</p>
       <table style="border-collapse: collapse; width: 100%; max-width: 520px;">
         <tbody>
@@ -2152,6 +2208,25 @@ const sendReceiptEmail = async (payload) => {
       if (!sellerAddress && sellerInfo.address) sellerAddress = sellerInfo.address;
     }
 
+    let confirmationChoices = [];
+    if (payload.eventId && payload.customFields != null) {
+      try {
+        let storedFields = payload.customFields;
+        if (typeof storedFields === "string") {
+          try {
+            storedFields = JSON.parse(storedFields);
+          } catch {
+            storedFields = [];
+          }
+        }
+        const confirmationFields = await loadCustomFieldsForEvent(payload.eventId);
+        confirmationChoices = buildConfirmationChoiceLines(confirmationFields, storedFields);
+      } catch (choiceError) {
+        // eslint-disable-next-line no-console
+        console.error("Failed to build confirmation field lines", choiceError);
+      }
+    }
+
     const message = buildReceiptEmail({
       ...payload,
       sellerName,
@@ -2159,7 +2234,8 @@ const sendReceiptEmail = async (payload) => {
       sellerAddress,
       orderNumber: resolvedOrderNumber,
       vatExempt,
-      vatRatePercent
+      vatRatePercent,
+      confirmationChoices
     });
 
     if (orderQrBuffer) {
@@ -2214,6 +2290,15 @@ const sendReceiptEmail = async (payload) => {
     </div>`;
 
     message.html += ticketBlockHtml;
+
+    const footerLine = "Använd kyrkevent.se för att skapa anmälningar till dina evenemang.";
+    const footerBase = String(primaryFrontendUrl || "https://www.kyrkevent.se").replace(/\/+$/, "");
+    const footerEventId = Number(payload.eventId);
+    const footerClickUrl = `${footerBase}/go/site${
+      Number.isInteger(footerEventId) && footerEventId > 0 ? `?e=${footerEventId}` : ""
+    }`;
+    message.text += `\n\n${footerLine}\n${footerClickUrl}`;
+    message.html += `<p style="margin-top:28px;font-size:12px;line-height:1.5;color:#9ca3af;">Använd <a href="${footerClickUrl}" style="color:#9ca3af;text-decoration:underline;">kyrkevent.se</a> för att skapa anmälningar till dina evenemang.</p>`;
 
     await resend.emails.send({
       from: RESEND_FROM,
@@ -3171,6 +3256,23 @@ app.post("/events/:slug/social-click", partnerClickLimiter, async (req, res) => 
   }
 });
 
+app.get("/go/site", emailFooterClickLimiter, async (req, res) => {
+  const destination = "https://www.kyrkevent.se";
+  const purpose = String(req.get("purpose") || req.get("sec-purpose") || "").toLowerCase();
+  const isPrefetch = purpose.includes("prefetch") || purpose.includes("preview");
+  const isBot = parseDeviceType(req.headers["user-agent"] || "") === "bot";
+  if (req.method === "GET" && !isPrefetch && !isBot) {
+    const eventId = Number(req.query.e);
+    const storedEventId = Number.isInteger(eventId) && eventId > 0 ? eventId : null;
+    try {
+      await pool.query("INSERT INTO email_footer_clicks (event_id) VALUES ($1)", [storedEventId]);
+    } catch (error) {
+      console.error("Failed to track email footer click", error);
+    }
+  }
+  res.redirect(302, destination);
+});
+
 app.get("/program", async (req, res) => {
   try {
     const eventId = resolveEventId(req.query.eventId);
@@ -3711,7 +3813,8 @@ app.post("/bookings", bookingLimiter, async (req, res) => {
       createdAt: booking.created_at,
       sellerName,
       orderNumber,
-      eventConfirmationNote
+      eventConfirmationNote,
+      customFields: sanitizedFields
     });
     res.status(201).json({ ok: true, booking });
   } catch (error) {
@@ -3833,7 +3936,8 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
         sellerAddress: sellerInfo.address,
         orderNumber,
         eventHasPrices: false,
-        eventConfirmationNote
+        eventConfirmationNote,
+        customFields: sanitizedFields
       });
       return res.json({
         ok: true,
@@ -3982,7 +4086,8 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
         sellerOrgNumber: sellerInfo.orgNumber,
         sellerAddress: sellerInfo.address,
         orderNumber,
-        eventConfirmationNote
+        eventConfirmationNote,
+        customFields: sanitizedFields
       });
 
       return res.json({
@@ -4214,7 +4319,8 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
           sellerName: itemSellerName,
           orderNumber,
           eventHasPrices: false,
-          eventConfirmationNote
+          eventConfirmationNote,
+          customFields: sanitizedFields
         });
       }
       const sellerInfo = await getSellerInfoForEvent(eventId);
@@ -4371,7 +4477,8 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
           createdAt: booking.created_at,
           sellerName: itemSellerName,
           orderNumber,
-          eventConfirmationNote
+          eventConfirmationNote,
+          customFields: item.customFields
         });
       }
 
@@ -4725,7 +4832,8 @@ app.get("/payments/verify", async (req, res) => {
                 createdAt: booking.rows[0]?.created_at,
                 sellerName,
                 orderNumber: pay.orderNumber || null,
-                eventConfirmationNote: itemEventConfirmationNote
+                eventConfirmationNote: itemEventConfirmationNote,
+                customFields: item.customFields
               });
             }
             await client.query(
@@ -4792,7 +4900,8 @@ app.get("/payments/verify", async (req, res) => {
               createdAt: bCreatedAt,
               sellerName,
               orderNumber: pay.orderNumber || null,
-              eventConfirmationNote: payEventConfirmationNote
+              eventConfirmationNote: payEventConfirmationNote,
+              customFields: pay.customFields
             });
           }
         }
@@ -9968,7 +10077,7 @@ app.get("/admin/custom-fields", requireAdmin, async (req, res) => {
 });
 
 app.post("/admin/custom-fields", requireAdmin, async (req, res) => {
-  const { eventId, label, fieldType, required } = req.body || {};
+  const { eventId, label, fieldType, required, includeInConfirmation } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
     return;
@@ -10007,8 +10116,8 @@ app.post("/admin/custom-fields", requireAdmin, async (req, res) => {
         WITH next_pos AS (
           SELECT COALESCE(MAX(position), 0) + 1 AS pos FROM event_custom_fields WHERE event_id = $1
         )
-        INSERT INTO event_custom_fields (event_id, label, field_type, is_required, position, choice_options, max_choices, min_choices)
-        SELECT $1, $2, $3, $4, pos, $5, $6, $7 FROM next_pos
+        INSERT INTO event_custom_fields (event_id, label, field_type, is_required, position, choice_options, max_choices, min_choices, include_in_confirmation)
+        SELECT $1, $2, $3, $4, pos, $5, $6, $7, $8 FROM next_pos
         RETURNING ${CUSTOM_FIELD_COLUMNS}
       `,
       [
@@ -10018,7 +10127,8 @@ app.post("/admin/custom-fields", requireAdmin, async (req, res) => {
         normalizedType === "paragraph" || normalizedType === "linebreak" ? false : required === true,
         choiceOptions,
         maxChoices,
-        minChoices ?? 0
+        minChoices ?? 0,
+        CONFIRMATION_CHOICE_TYPES.has(normalizedType) && includeInConfirmation === true
       ]
     );
     res.status(201).json({ ok: true, field: formatCustomField(result.rows[0]) });
@@ -10127,7 +10237,7 @@ app.patch("/admin/form-fields/order", requireAdmin, async (req, res) => {
 
 app.patch("/admin/custom-fields/:id", requireAdmin, async (req, res) => {
   const { id } = req.params;
-  const { visible, label, required, options, maxChoices, minChoices } = req.body || {};
+  const { visible, label, required, options, maxChoices, minChoices, includeInConfirmation } = req.body || {};
   const eventId = await ensureEventOwnership(req.body?.eventId ?? req.query.eventId, req.userId, res);
   if (!eventId) {
     return;
@@ -10190,7 +10300,17 @@ app.patch("/admin/custom-fields/:id", requireAdmin, async (req, res) => {
       }
       nextOptions = JSON.stringify(config.options);
     }
-    if (nextLabel === null && visible === undefined && required === undefined && nextOptions === null) {
+    const nextIncludeInConfirmation =
+      includeInConfirmation === undefined
+        ? null
+        : CONFIRMATION_CHOICE_TYPES.has(current.field_type) && includeInConfirmation === true;
+    if (
+      nextLabel === null &&
+      visible === undefined &&
+      required === undefined &&
+      nextOptions === null &&
+      nextIncludeInConfirmation === null
+    ) {
       res.status(400).json({ ok: false, error: "Nothing to update" });
       return;
     }
@@ -10202,7 +10322,8 @@ app.patch("/admin/custom-fields/:id", requireAdmin, async (req, res) => {
             is_required = COALESCE($5, is_required),
             choice_options = COALESCE($6, choice_options),
             max_choices = COALESCE($7, max_choices),
-            min_choices = COALESCE($8, min_choices)
+            min_choices = COALESCE($8, min_choices),
+            include_in_confirmation = COALESCE($9, include_in_confirmation)
         WHERE id = $1 AND event_id = $2
         RETURNING ${CUSTOM_FIELD_COLUMNS}
       `,
@@ -10214,7 +10335,8 @@ app.patch("/admin/custom-fields/:id", requireAdmin, async (req, res) => {
         nextRequired,
         nextOptions,
         nextMax,
-        nextMin
+        nextMin,
+        nextIncludeInConfirmation
       ]
     );
     res.json({ ok: true, field: formatCustomField(result.rows[0]) });
@@ -11765,6 +11887,40 @@ app.get("/admin/visitor-stats", requireAdmin, requireSuperAdmin, async (req, res
           percent: total > 0 ? Math.round(((Number(row.unique_count) || 0) / total) * 100) : 0
         }));
     };
+    const footerRange = clampVisitorRange(
+      resolveAnalyticsRange({
+        from: req.query.footerFrom || homeRange.from,
+        to: req.query.footerTo || homeRange.to
+      })
+    );
+    const footerDateSql = `(clicked_at AT TIME ZONE '${ANALYTICS_TZ}')::date >= $1::date AND (clicked_at AT TIME ZONE '${ANALYTICS_TZ}')::date <= $2::date`;
+    const [footerCountResult, footerTotalResult, footerSeriesResult] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS clicks FROM email_footer_clicks WHERE ${footerDateSql}`,
+        [footerRange.from, footerRange.to]
+      ),
+      pool.query("SELECT COUNT(*)::int AS clicks FROM email_footer_clicks"),
+      pool.query(
+        `
+          SELECT
+            TO_CHAR((clicked_at AT TIME ZONE '${ANALYTICS_TZ}')::date, 'YYYY-MM-DD') AS bucket,
+            COUNT(*)::int AS view_count,
+            0::int AS unique_count
+          FROM email_footer_clicks
+          WHERE ${footerDateSql}
+          GROUP BY 1
+          ORDER BY 1
+        `,
+        [footerRange.from, footerRange.to]
+      )
+    ]);
+    const emailFooter = {
+      from: footerRange.from,
+      to: footerRange.to,
+      clicks: Number(footerCountResult.rows[0]?.clicks) || 0,
+      totalClicks: Number(footerTotalResult.rows[0]?.clicks) || 0,
+      series: fillDailySeries(footerRange.from, footerRange.to, footerSeriesResult.rows)
+    };
     res.json({
       ok: true,
       home: {
@@ -11799,7 +11955,8 @@ app.get("/admin/visitor-stats", requireAdmin, requireSuperAdmin, async (req, res
           views: row.views || 0,
           uniqueVisitors: row.unique_visitors || 0
         }))
-      }
+      },
+      emailFooter
     });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Kunde inte hämta besöksstatistik." });
@@ -12171,7 +12328,7 @@ const buildBookingReceiptContext = async (bookingId, userId) => {
     `
       SELECT b.id, b.event_id, b.name, b.email, b.ticket, b.pris, b.payment_status,
              b.created_at, b.order_number, b.refund_amount, b.refunded_at, b.voided_at,
-             e.name AS event_name, e.confirmation_note
+             e.name AS event_name, e.confirmation_note, b.custom_fields
       FROM bookings b
       INNER JOIN events e ON e.id = b.event_id AND ${eventVisibleToUserCondition("e", "$2")}
       WHERE b.id = $1
@@ -12253,7 +12410,8 @@ const buildBookingReceiptContext = async (bookingId, userId) => {
       sellerAddress: sellerInfo.address,
       orderNumber,
       eventHasPrices: hasPrice,
-      eventConfirmationNote
+      eventConfirmationNote,
+      customFields: booking.custom_fields
     },
     receipt: {
       name: booking.name || "",
@@ -15551,7 +15709,8 @@ const ensureBookingsTable = async () => {
       ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT TRUE,
       ADD COLUMN IF NOT EXISTS choice_options TEXT NOT NULL DEFAULT '[]',
       ADD COLUMN IF NOT EXISTS max_choices INTEGER,
-      ADD COLUMN IF NOT EXISTS min_choices INTEGER NOT NULL DEFAULT 0
+      ADD COLUMN IF NOT EXISTS min_choices INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS include_in_confirmation BOOLEAN NOT NULL DEFAULT FALSE
   `);
 
   await pool.query(`
@@ -15873,6 +16032,18 @@ const ensureBookingsTable = async () => {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_social_link_clicks_event_clicked
       ON social_link_clicks (event_id, clicked_at DESC)
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS email_footer_clicks (
+      id BIGSERIAL PRIMARY KEY,
+      event_id INTEGER,
+      clicked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_email_footer_clicks_clicked
+      ON email_footer_clicks (clicked_at DESC)
   `);
 
   await pool.query(`
