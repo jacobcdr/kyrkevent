@@ -1068,7 +1068,13 @@ const FORM_FIELD_TYPES = [
 
 const isOptionListField = (type) => type === "checkbox_multi" || type === "select" || type === "radio";
 const canIncludeFieldInConfirmation = (type) =>
-  type === "checkbox" || type === "checkbox_multi" || type === "select" || type === "radio";
+  type === "checkbox" ||
+  type === "checkbox_multi" ||
+  type === "select" ||
+  type === "radio" ||
+  type === "text" ||
+  type === "textarea";
+const customFieldTextLimit = (type) => (type === "textarea" ? 1000 : type === "text" ? 200 : 0);
 const optionListLimit = (type) => (type === "select" ? 50 : 20);
 
 const formFieldTypeLabel = (type) =>
@@ -3520,8 +3526,10 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
   };
   const [eventName, setEventName] = useState("");
   const [cameraError, setCameraError] = useState("");
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
   const [modalMatches, setModalMatches] = useState(null);
+  const [formInfo, setFormInfo] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -3534,10 +3542,25 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
     []
   );
 
-  const showToast = (msg, ms = 2800) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(""), ms);
+  const showToast = (message, ms = 2800, ok = false) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, ok });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, ms);
   };
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (linkMode) {
@@ -3725,6 +3748,7 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
 
   const closeModal = () => {
     setModalMatches(null);
+    setFormInfo(null);
     setSelectedIds(new Set());
     resumeScanner();
   };
@@ -3803,7 +3827,7 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
         showToast(data.error || "Kunde inte checka in");
       } else {
         const n = data.count ?? bookingIds.length;
-        showToast(n > 1 ? `Incheckade (${n})` : "Incheckad", 1600);
+        showToast(n > 1 ? `Incheckade (${n})` : "Incheckad", 1400, true);
       }
     } catch {
       showToast("Nätverksfel");
@@ -3836,6 +3860,17 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
   }
 
   const orderLabel = modalMatches?.[0]?.orderNumber ?? "";
+  const renderFormInfoButton = (match) =>
+    Array.isArray(match.formAnswers) && match.formAnswers.length > 0 ? (
+      <button
+        type="button"
+        className="admin-checkin-info-btn"
+        aria-label={`Visa formulärsvar för ${match.name}`}
+        onClick={() => setFormInfo(match)}
+      >
+        i
+      </button>
+    ) : null;
   const showOrderPerMatch =
     modalMatches != null &&
     new Set(modalMatches.map((m) => m.orderNumber).filter(Boolean)).size > 1;
@@ -3881,11 +3916,22 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
         </form>
       </section>
 
-      {toast ? (
-        <div className="admin-checkin-toast" role="status">
-          {toast}
-        </div>
-      ) : null}
+      {toast
+        ? createPortal(
+            <div
+              className={`admin-checkin-toast${toast.ok ? " admin-checkin-toast-ok" : ""}`}
+              role="status"
+            >
+              {toast.ok ? (
+                <span className="admin-checkin-toast-mark" aria-hidden>
+                  ✓
+                </span>
+              ) : null}
+              {toast.message}
+            </div>,
+            document.body
+          )
+        : null}
 
       {modalMatches
         ? createPortal(
@@ -3917,17 +3963,20 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
                       <p className="muted admin-checkin-modal-sub">Redan incheckade:</p>
                       <ul className="admin-checkin-name-stack admin-checkin-name-stack-muted">
                         {doneMatches.map((m) => (
-                          <li key={m.id} className="admin-checkin-name-row">
-                            <span className="admin-checkin-line-name">
-                              <span aria-hidden className="admin-checkin-mini-check">
-                                ✓
-                              </span>{" "}
-                              {m.name}
-                            </span>
-                            {showOrderPerMatch && m.orderNumber ? (
-                              <span className="admin-checkin-line-order">{m.orderNumber}</span>
-                            ) : null}
-                            {m.ticket ? <span className="admin-checkin-line-ticket">{m.ticket}</span> : null}
+                          <li key={m.id} className="admin-checkin-person">
+                            <div className="admin-checkin-name-row">
+                              <span className="admin-checkin-line-name">
+                                <span aria-hidden className="admin-checkin-mini-check">
+                                  ✓
+                                </span>{" "}
+                                {m.name}
+                              </span>
+                              {showOrderPerMatch && m.orderNumber ? (
+                                <span className="admin-checkin-line-order">{m.orderNumber}</span>
+                              ) : null}
+                              {m.ticket ? <span className="admin-checkin-line-ticket">{m.ticket}</span> : null}
+                            </div>
+                            {renderFormInfoButton(m)}
                           </li>
                         ))}
                       </ul>
@@ -3940,7 +3989,7 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
                       </p>
                       <ul className="admin-checkin-name-stack">
                         {todoMatches.map((m) => (
-                          <li key={m.id}>
+                          <li key={m.id} className="admin-checkin-person">
                             <label className="admin-checkin-name-row admin-checkin-checkbox-row">
                               <input
                                 type="checkbox"
@@ -3955,6 +4004,7 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
                                 {m.ticket ? <span className="admin-checkin-line-ticket">{m.ticket}</span> : null}
                               </span>
                             </label>
+                            {renderFormInfoButton(m)}
                           </li>
                         ))}
                       </ul>
@@ -3987,6 +4037,42 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
                   )}
                 </div>
               </div>
+              {formInfo ? (
+                <div
+                  className="admin-checkin-info-overlay"
+                  role="presentation"
+                  onClick={() => setFormInfo(null)}
+                >
+                  <div
+                    className="admin-checkin-info-panel"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="admin-checkin-info-title"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="admin-checkin-info-head">
+                      <h3 id="admin-checkin-info-title">{formInfo.name}</h3>
+                      <button
+                        type="button"
+                        className="button button-outline admin-checkin-info-close"
+                        onClick={() => setFormInfo(null)}
+                      >
+                        Stäng
+                      </button>
+                    </div>
+                    <div className="admin-checkin-info-scroll">
+                      <ul className="admin-checkin-info-list">
+                        {(formInfo.formAnswers || []).map((answer, index) => (
+                          <li key={`${answer.label}-${index}`}>
+                            <div className="admin-checkin-info-label">{answer.label}</div>
+                            <p className="admin-checkin-info-value">{answer.value}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>,
             document.body
           )
@@ -14538,7 +14624,8 @@ const AdminPage = () => {
                 <strong>Standardfält</strong> – namn och e-post visas alltid. Telefon, ort, organisation och rabattkod kan visas eller döljas.
               </li>
               <li>
-                <strong>Liten textbox och större textbox</strong> – korta respektive längre svar. Båda kan göras obligatoriska.
+                <strong>Liten textbox och större textbox</strong> – korta respektive längre svar, högst 200 respektive 1 000 tecken.
+                Båda kan göras obligatoriska och kan tas med i bekräftelsemailet.
               </li>
               <li>
                 <strong>Checkbox</strong> – en kryssruta. Kan göras obligatorisk.
@@ -14561,9 +14648,9 @@ const AdminPage = () => {
                 De sparar inget svar och syns inte i bokningslistan.
               </li>
               <li>
-                <strong>Bekräftelsemail</strong> – för checkbox, checkbox flerval, radioknappar och rullgardinsmeny kan du kryssa i
-                ”Inkludera information i bekräftelsemail”. Det valda alternativet läggs då under välkomsttexten i bekräftelsen.
-                För andra fälttyper är valet inaktivt.
+                <strong>Bekräftelsemail</strong> – för checkbox, checkbox flerval, radioknappar, rullgardinsmeny och textboxar kan du kryssa i
+                ”Inkludera information i bekräftelsemail”. Svaret läggs då under välkomsttexten i bekräftelsen.
+                För informations text och radbrytning är valet inaktivt.
               </li>
               <li>
                 <strong>Ordning</strong> – ändras med pilarna i listan eller genom att dra fälten i förhandsvisningen. De flesta fält kan ligga två i bredd.
@@ -14758,6 +14845,10 @@ const AdminPage = () => {
               <li>
                 <strong>Så använder hjälparen länken</strong> – öppna länken och fyll i pinkoden en gång på den mobilen. Därefter kan kameran
                 användas för att skanna QR-koder, söka och checka in.
+              </li>
+              <li>
+                <strong>Formulärsvar vid incheckning</strong> – när en biljett har ifyllda kryssrutor, flerval eller textrutor syns en liten
+                infoknapp till höger om namnet. Tryck på den för att läsa svaren. Rutan går att scrolla om det är mycket text.
               </li>
               <li>
                 <strong>Skicka via e-post</strong> – fyll i en adress så skickas den aktuella länken och pinkoden.
@@ -21062,9 +21153,11 @@ function App() {
   };
 
   const handleCustomFieldChange = (fieldId, type, value) => {
+    const limit = customFieldTextLimit(type);
+    const nextValue = limit ? String(value ?? "").slice(0, limit) : value;
     setCustomFieldValues((prev) => ({
       ...prev,
-      [fieldId]: type === "checkbox" ? Boolean(value) : value
+      [fieldId]: type === "checkbox" ? Boolean(value) : nextValue
     }));
   };
 
@@ -21760,31 +21853,43 @@ function App() {
                 );
               }
               if (field.field_type === "textarea") {
+                const textValue = String(customFieldValues[field.id] ?? "");
+                const limit = customFieldTextLimit("textarea");
                 return (
                   <label className="field">
                     <span className="field-label">{field.label}</span>
                     <textarea
                       rows="3"
-                      value={customFieldValues[field.id] ?? ""}
+                      maxLength={limit}
+                      value={textValue}
                       onChange={(event) =>
                         handleCustomFieldChange(field.id, field.field_type, event.target.value)
                       }
                       required={field.is_required}
                     ></textarea>
+                    <span className="field-char-count">
+                      {textValue.length}/{limit}
+                    </span>
                   </label>
                 );
               }
+              const textValue = String(customFieldValues[field.id] ?? "");
+              const limit = customFieldTextLimit("text");
               return (
                 <label className="field">
                   <span className="field-label">{field.label}</span>
                   <input
                     type="text"
-                    value={customFieldValues[field.id] ?? ""}
+                    maxLength={limit}
+                    value={textValue}
                     onChange={(event) =>
                       handleCustomFieldChange(field.id, field.field_type, event.target.value)
                     }
                     required={field.is_required}
                   />
+                  <span className="field-char-count">
+                    {textValue.length}/{limit}
+                  </span>
                 </label>
               );
             };

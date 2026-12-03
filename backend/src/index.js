@@ -1265,13 +1265,61 @@ const BOOKING_RESOLVED_ORDER_EXPR = `TRIM(COALESCE(b.order_number,
    WHERE po.booking_id = b.id OR b.id = ANY(COALESCE(po.booking_ids, ARRAY[]::integer[]))
    LIMIT 1), ''))`;
 
-const mapCheckInMatchRow = (row) => ({
+const CHECKIN_ANSWER_TYPES = new Set(["checkbox", "checkbox_multi", "text", "textarea"]);
+
+const checkInFormAnswers = (customFields, fields) => {
+  const values = new Map(
+    (Array.isArray(customFields) ? customFields : []).map((entry) => [String(entry?.id), entry?.value])
+  );
+  const answers = [];
+  for (const field of Array.isArray(fields) ? fields : []) {
+    if (!CHECKIN_ANSWER_TYPES.has(field.field_type)) continue;
+    const label = String(field.label || "").replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    const value = values.get(String(field.id));
+    if (field.field_type === "checkbox") {
+      if (value === true) answers.push({ label, value: "Ja" });
+      continue;
+    }
+    if (field.field_type === "checkbox_multi") {
+      const picked = Array.isArray(value)
+        ? value.map((item) => String(item || "").replace(/\s+/g, " ").trim()).filter(Boolean)
+        : [];
+      if (picked.length) answers.push({ label, value: picked.join("\n") });
+      continue;
+    }
+    const limit = customFieldTextLimit(field.field_type);
+    const text =
+      field.field_type === "textarea"
+        ? String(value ?? "").replace(/\r\n/g, "\n").trim()
+        : String(value ?? "").replace(/\s+/g, " ").trim();
+    const clipped = limit ? text.slice(0, limit) : text;
+    if (clipped) answers.push({ label, value: clipped });
+  }
+  return answers;
+};
+
+const mapCheckInMatchRow = (row, formFields = []) => ({
   id: row.id,
   name: String(row.name || "").trim() || "–",
   ticket: row.ticket != null && String(row.ticket).trim() ? String(row.ticket).trim() : null,
   orderNumber: String(row.resolved_order || "").trim() || null,
-  checkedIn: !!row.checked_in_at
+  checkedIn: !!row.checked_in_at,
+  formAnswers: checkInFormAnswers(row.custom_fields, formFields)
 });
+
+const loadCheckInFormFields = async (eventId) => {
+  const result = await pool.query(
+    `
+      SELECT id, label, field_type
+      FROM event_custom_fields
+      WHERE event_id = $1
+      ORDER BY position ASC, id ASC
+    `,
+    [eventId]
+  );
+  return result.rows;
+};
 
 const ALLOWED_EVENT_VAT_RATES = [6, 12, 25];
 
@@ -1615,7 +1663,16 @@ const normalizeCustomFieldType = (value) => {
 
 const CUSTOM_FIELD_COLUMNS = "id, label, field_type, is_required, is_visible, choice_options, max_choices, min_choices, include_in_confirmation";
 
-const CONFIRMATION_CHOICE_TYPES = new Set(["checkbox", "checkbox_multi", "radio", "select"]);
+const CONFIRMATION_CHOICE_TYPES = new Set([
+  "checkbox",
+  "checkbox_multi",
+  "radio",
+  "select",
+  "text",
+  "textarea"
+]);
+
+const customFieldTextLimit = (type) => (type === "textarea" ? 1000 : type === "text" ? 200 : 0);
 
 const buildConfirmationChoiceLines = (fields, customFields) => {
   const values = new Map(
@@ -1639,7 +1696,9 @@ const buildConfirmationChoiceLines = (fields, customFields) => {
       if (picked.length) lines.push(`${label}: ${picked.join(", ")}`);
       continue;
     }
-    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    const rawText = String(value ?? "").replace(/\s+/g, " ").trim();
+    const limit = customFieldTextLimit(field.field_type);
+    const text = limit ? rawText.slice(0, limit) : rawText;
     if (text) lines.push(`${label}: ${text}`);
   }
   return lines;
@@ -1879,10 +1938,12 @@ const buildReceiptEmail = ({
     ? confirmationChoices.map((line) => String(line || "").trim()).filter(Boolean)
     : [];
   const confirmationChoicesText = confirmationChoiceLines.length
-    ? ["Dina val i anmälan:", ...confirmationChoiceLines, ""]
+    ? ["Dina val i anmälan:", ...confirmationChoiceLines.map((line) => `• ${line}`), ""]
     : [];
   const confirmationChoicesHtml = confirmationChoiceLines.length
-    ? `<p><strong>Dina val i anmälan:</strong><br/>${confirmationChoiceLines.map((line) => escapeHtml(line)).join("<br/>")}</p>`
+    ? `<p style="margin:0 0 4px;"><strong>Dina val i anmälan:</strong></p><ul style="margin:0 0 16px;padding-left:20px;">${confirmationChoiceLines
+        .map((line) => `<li>${escapeHtml(line)}</li>`)
+        .join("")}</ul>`
     : "";
 
   const eventHasPrices = eventHasPricesPayload !== false;
@@ -3614,7 +3675,9 @@ const sanitizeCustomFields = (customFields, allowedFields) => {
         const text = String(entry?.value ?? "").trim();
         return { id, value: options.includes(text) ? text : "" };
       }
-      return { id, value: String(entry?.value ?? "").trim() };
+      const raw = String(entry?.value ?? "").trim();
+      const limit = customFieldTextLimit(allowed.field_type);
+      return { id, value: limit ? raw.slice(0, limit) : raw };
     })
     .filter(Boolean);
 };
@@ -13137,23 +13200,26 @@ async function sendCheckInScan(res, eventId, body) {
       res.status(400).json({ ok: false, error: "Ogiltig QR-kod." });
       return;
     }
-    const result = await pool.query(
-      `
-        SELECT b.id, b.name, b.ticket, b.checked_in_at,
-               ${BOOKING_RESOLVED_ORDER_EXPR} AS resolved_order
-        FROM bookings b
-        WHERE b.event_id = $1
-          AND ${BOOKING_RESOLVED_ORDER_EXPR} = $2
-        ORDER BY b.name ASC NULLS LAST, b.id ASC
-      `,
-      [eventId, normalized]
-    );
+    const [result, formFields] = await Promise.all([
+      pool.query(
+        `
+          SELECT b.id, b.name, b.ticket, b.checked_in_at, b.custom_fields,
+                 ${BOOKING_RESOLVED_ORDER_EXPR} AS resolved_order
+          FROM bookings b
+          WHERE b.event_id = $1
+            AND ${BOOKING_RESOLVED_ORDER_EXPR} = $2
+          ORDER BY b.name ASC NULLS LAST, b.id ASC
+        `,
+        [eventId, normalized]
+      ),
+      loadCheckInFormFields(eventId)
+    ]);
     if (result.rowCount === 0) {
       res.json({ ok: false, error: "biljett finns ej" });
       return;
     }
     const matches = result.rows.map((row) => ({
-      ...mapCheckInMatchRow(row),
+      ...mapCheckInMatchRow(row, formFields),
       orderNumber: normalized
     }));
     res.json({ ok: true, matches });
@@ -13184,23 +13250,26 @@ async function sendCheckInSearch(res, eventId, body) {
       conditions.push(`${BOOKING_RESOLVED_ORDER_EXPR} LIKE $${params.length + 1} ESCAPE '\\'`);
       params.push(digitPattern);
     }
-    const result = await pool.query(
-      `
-        SELECT b.id, b.name, b.ticket, b.checked_in_at,
-               ${BOOKING_RESOLVED_ORDER_EXPR} AS resolved_order
-        FROM bookings b
-        WHERE b.event_id = $1
-          AND (${conditions.join(" OR ")})
-        ORDER BY b.name ASC NULLS LAST, b.id ASC
-        LIMIT 25
-      `,
-      params
-    );
+    const [result, formFields] = await Promise.all([
+      pool.query(
+        `
+          SELECT b.id, b.name, b.ticket, b.checked_in_at, b.custom_fields,
+                 ${BOOKING_RESOLVED_ORDER_EXPR} AS resolved_order
+          FROM bookings b
+          WHERE b.event_id = $1
+            AND (${conditions.join(" OR ")})
+          ORDER BY b.name ASC NULLS LAST, b.id ASC
+          LIMIT 25
+        `,
+        params
+      ),
+      loadCheckInFormFields(eventId)
+    ]);
     if (result.rowCount === 0) {
       res.json({ ok: false, error: "ingen träff" });
       return;
     }
-    res.json({ ok: true, matches: result.rows.map(mapCheckInMatchRow) });
+    res.json({ ok: true, matches: result.rows.map((row) => mapCheckInMatchRow(row, formFields)) });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Sökning misslyckades." });
   }
