@@ -251,6 +251,16 @@ function roundCartMoney(value) {
   return Math.round(amount * 100) / 100;
 }
 
+/** 0 kr stannar på 0. Bara ett belopp över 0 får ett öresgolv så att Mollie kan ta betalt. */
+function discountedTicketAmount(priceAmount, percentOff) {
+  const price = Number(priceAmount);
+  const percent = Number(percentOff) || 0;
+  if (!Number.isFinite(price) || price <= 0 || percent >= 100) return 0;
+  const raw = roundCartMoney(price * (1 - percent / 100));
+  if (raw <= 0) return 0;
+  return Math.max(0.01, raw);
+}
+
 function ticketPriceCapToastMessage(maxAmount) {
   const max = Number(maxAmount);
   if (!Number.isFinite(max)) {
@@ -19246,7 +19256,9 @@ const AdminPage = () => {
                     <p>
                       <strong>Biljetter med pris.</strong> Lägger du upp biljetter väljer deltagaren ett alternativ. Vid
                       onlinebetalning tillkommer en serviceavgift per beställning. Avgiften betalas av deltagaren och
-                      ingår inte i din utbetalning.
+                      ingår inte i din utbetalning. En biljett som kostar 0 kr har ingen serviceavgift. Består
+                      beställningen bara av sådana biljetter skickas anmälan in direkt, utan betalning. I en blandad
+                      beställning betalas bara biljetterna som kostar pengar, och serviceavgiften räknas på den summan.
                     </p>
                   ) : null}
                 </div>
@@ -22091,12 +22103,7 @@ function App() {
                 {bookingCart.map((item, index) => {
                   const base = Number(item.priceAmount) || 0;
                   const percent = cartDiscountPercent || 0;
-                  const discounted =
-                    percent === 100
-                      ? 0
-                      : percent > 0
-                        ? Math.max(0.01, base * (1 - percent / 100))
-                        : base;
+                  const discounted = discountedTicketAmount(base, percent);
                   const rabatt = Math.max(0, base - discounted);
                   return (
                     <div key={index} className="booking-cart-item">
@@ -22136,18 +22143,14 @@ function App() {
                       );
                       const percent = cartDiscountPercent || 0;
                       const discountedTotal = roundCartMoney(
-                        percent === 100
-                          ? 0
-                          : percent > 0
-                          ? bookingCart.reduce((sum, item) => {
-                              const base = Number(item.priceAmount) || 0;
-                              const d = Math.max(0.01, base * (1 - percent / 100));
-                              return sum + d;
-                            }, 0)
-                          : baseTotal
+                        bookingCart.reduce(
+                          (sum, item) => sum + discountedTicketAmount(item.priceAmount, percent),
+                          0
+                        )
                       );
                       const rabattTotal = Math.max(0, baseTotal - discountedTotal);
-                      const serviceFeeCart = percent === 100 ? 0 : calcServiceFeeAmount(discountedTotal);
+                      const serviceFeeCart =
+                        discountedTotal <= 0 ? 0 : calcServiceFeeAmount(discountedTotal);
                       const payableTotal = discountedTotal + serviceFeeCart;
                       return (
                         <>
@@ -22194,7 +22197,12 @@ function App() {
               </button>
               {paymentLoading ? (
                 <p className="payment-loading-hint">
-                  Du skickas nu vidare till betalning. Stäng inte fönstret medan sidan laddar.
+                  {bookingCart.reduce(
+                    (sum, item) => sum + discountedTicketAmount(item.priceAmount, cartDiscountPercent),
+                    0
+                  ) <= 0
+                    ? "Anmälan skickas in. Stäng inte fönstret medan sidan laddar."
+                    : "Du skickas nu vidare till betalning. Stäng inte fönstret medan sidan laddar."}
                 </p>
               ) : null}
             </>

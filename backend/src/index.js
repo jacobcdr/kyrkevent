@@ -3885,6 +3885,15 @@ app.post("/bookings", bookingLimiter, async (req, res) => {
   }
 });
 
+const discountedTicketAmount = (priceAmount, percentOff) => {
+  const price = Number(priceAmount);
+  const percent = Number(percentOff) || 0;
+  if (!Number.isFinite(price) || price <= 0 || percent >= 100) return 0;
+  const raw = Math.round(price * (1 - percent / 100) * 100) / 100;
+  if (raw <= 0) return 0;
+  return Math.max(0.01, raw);
+};
+
 app.post("/payments/start", paymentLimiter, async (req, res) => {
   const parsed = parseBookingPayload(req.body);
   if (!parsed.ok) {
@@ -4068,11 +4077,8 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
     }
     const discount = discountResult.discount;
     const percentOff = discount ? Number(discount.percent) : 0;
-    const isFullDiscount = percentOff === 100;
-    const discountedAmount = isFullDiscount
-      ? 0
-      : Math.max(0.01, parsed.payload.priceAmount * (1 - percentOff / 100));
-    const serviceFee = calcServiceFeeAmount(discountedAmount, getServiceFeeTiers());
+    const discountedAmount = discountedTicketAmount(parsed.payload.priceAmount, percentOff);
+    const serviceFee = discountedAmount <= 0 ? 0 : calcServiceFeeAmount(discountedAmount, getServiceFeeTiers());
     const chargeAmount = discountedAmount + serviceFee;
     const discountLabel = discount ? ` (${discount.code})` : "";
     const eventRow = await pool.query(
@@ -4092,9 +4098,8 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
     }
     const orderNumber = formatOrderNumber(new Date());
 
-    // Om promokoden ger exakt 100% rabatt ska köpet behandlas som gratis:
-    // ingen serviceavgift och ingen Mollie-betalning.
-    if (isFullDiscount && chargeAmount === 0) {
+    // 0 kr, eller rabatt som gör summan 0: samma väg som anmälan utan biljett.
+    if (chargeAmount < 0.01) {
       const insertResult = await pool.query(
         "INSERT INTO bookings (event_id, name, last_name, email, city, phone, organization, ticket, other_info, terms, payment_status, pris, custom_fields, discount_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, event_id, name, email, city, phone, organization, ticket, pris, created_at",
         [
@@ -4448,10 +4453,7 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
         return;
       }
       const percentOff = discountResult.discount ? Number(discountResult.discount.percent) : 0;
-      const isFullDiscount = percentOff === 100;
-      const discountedAmount = isFullDiscount
-        ? 0
-        : Math.max(0.01, payload.priceAmount * (1 - percentOff / 100));
+      const discountedAmount = discountedTicketAmount(payload.priceAmount, percentOff);
       totalAmount += discountedAmount;
       processedItems.push({
         ...payload,
@@ -4461,8 +4463,9 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
       });
     }
 
+    totalAmount = Math.round(totalAmount * 100) / 100;
     const allFullDiscount = processedItems.length > 0 && processedItems.every((p) => p.discountPercent === 100);
-    const serviceFee = calcServiceFeeAmount(totalAmount, getServiceFeeTiers());
+    const serviceFee = totalAmount <= 0 ? 0 : calcServiceFeeAmount(totalAmount, getServiceFeeTiers());
     const chargeAmount = totalAmount + serviceFee;
 
     const eventRow = await pool.query(
@@ -4483,9 +4486,8 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
     const orderNumber = formatOrderNumber(new Date());
     const description = `${profileId} ${eventName} ${orderNumber}`;
 
-    // Om alla varor har exakt 100% rabatt ska köpet behandlas som gratis:
-    // ingen serviceavgift och ingen Mollie-betalning.
-    if (allFullDiscount && chargeAmount === 0) {
+    // Bara 0 kr, eller rabatt som gör hela summan 0: ingen serviceavgift och ingen Mollie-betalning.
+    if (totalAmount <= 0) {
       const bookings = [];
       const eventMetaRow = await pool.query("SELECT name, confirmation_note FROM events WHERE id = $1", [eventId]);
       const eventMeta = eventMetaRow.rows[0] || {};
@@ -4552,7 +4554,7 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
         payload: buildActivityCheckoutSummary(processedItems, {
           eventName: resolvedEventName,
           bookingCount: bookings.length,
-          discount: "100%"
+          ...(allFullDiscount ? { discount: "100%" } : {})
         })
       });
       return res.json({
