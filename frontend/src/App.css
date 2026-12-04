@@ -1753,6 +1753,13 @@ body.public-event-body {
   line-height: 1.2;
 }
 
+.admin-event-shared-by {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+}
+
 .admin-event-delete {
   position: absolute;
   top: 0.5rem;
@@ -4310,6 +4317,26 @@ fieldset.field {
   color: var(--text);
 }
 
+.admin-start-table-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.admin-start-table-head .admin-subsection-title {
+  margin-bottom: 0.35rem;
+}
+
+.admin-start-table-head .muted {
+  margin: 0;
+}
+
+.admin-start-table-head .button {
+  flex-shrink: 0;
+}
+
 .admin-subsection-title-spaced {
   margin-top: 2rem;
 }
@@ -4624,6 +4651,89 @@ fieldset.field {
   margin-bottom: 1.5rem;
 }
 
+.admin-bookings-event-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.admin-bookings-event-head .admin-bookings-event-name {
+  margin: 0;
+}
+
+.admin-share-event-button {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.admin-share-event-button.is-active {
+  border-color: #0f766e;
+  background: #ecfdf5;
+  color: #0f766e;
+}
+
+.admin-share-event-button.is-active:hover {
+  background: #d1fae5;
+  color: #0f766e;
+}
+
+.admin-share-event-count {
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.admin-share-event-modal {
+  width: min(520px, 100% - 2rem);
+}
+
+.admin-share-list-title {
+  margin: 1.15rem 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.admin-share-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.admin-share-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.admin-share-email {
+  overflow-wrap: anywhere;
+}
+
+.admin-shared-events {
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #e4e7ec;
+}
+
 .admin-event-actions .button {
   display: inline-flex;
   align-items: center;
@@ -4712,7 +4822,7 @@ fieldset.field {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
-  margin: 0 0 0;
+  margin: 0 0 -1.5rem;
   padding: 0 0.15rem;
   border-bottom: 1px solid var(--border);
 }
@@ -4782,7 +4892,20 @@ fieldset.field {
 }
 
 .admin-event-list-filter .field-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
+  gap: 0.75rem 1rem;
+}
+
+.admin-event-list-filter .field-row > .field {
+  flex: 0 0 11.5rem;
+  width: 11.5rem;
+  max-width: 100%;
+}
+
+.admin-event-list-filter .field-row > .field input {
+  width: 100%;
 }
 
 .admin-event-list-filter .admin-actions {
@@ -4834,6 +4957,10 @@ fieldset.field {
   margin-bottom: 1.75rem;
   padding-bottom: 1.5rem;
   border-bottom: 1px solid var(--border);
+}
+
+.stats-overview--tab {
+  margin: 0 0 1.25rem;
 }
 
 .stats-overview-grid {
@@ -7582,10 +7709,16 @@ button.admin-booking-void-button:hover {
 
 .event-analytics-chart-wrap {
   margin-bottom: 1.25rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.ticket-donut-chart .recharts-wrapper {
+  margin: 0 auto;
 }
 
 .event-analytics-visit {
-  margin-top: 2rem;
+  margin-top: 0;
   padding: 1.25rem 1.15rem 1.4rem;
   border: 1px solid var(--border);
   border-radius: 14px;

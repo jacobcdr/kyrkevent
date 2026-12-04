@@ -1778,6 +1778,17 @@ function MessageEnvelopeIcon() {
   );
 }
 
+function ShareEventIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+      <circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path fill="none" stroke="currentColor" strokeWidth="2" d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
+    </svg>
+  );
+}
+
 function AdminCommunicationTable({
   rows,
   emptyText,
@@ -2189,6 +2200,12 @@ function defaultEventListFromDate(now = new Date()) {
 function eventListFromOneYearAgo(now = new Date()) {
   const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   date.setFullYear(date.getFullYear() - 1);
+  return formatLocalDateInput(date);
+}
+
+function sharedEventListFromDate(now = new Date()) {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setMonth(date.getMonth() - 3);
   return formatLocalDateInput(date);
 }
 
@@ -4274,6 +4291,16 @@ const AdminPage = () => {
   const [deviceCode, setDeviceCode] = useState("");
   const [deviceCodeLoading, setDeviceCodeLoading] = useState(false);
   const [events, setEvents] = useState([]);
+  const [sharedEvents, setSharedEvents] = useState([]);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [eventShares, setEventShares] = useState([]);
+  const [eventSharesLoading, setEventSharesLoading] = useState(false);
+  const [shareEmail, setShareEmail] = useState("");
+  const [shareSubmitting, setShareSubmitting] = useState(false);
+  const [shareRemovingId, setShareRemovingId] = useState(null);
+  const [shareError, setShareError] = useState("");
+  const [shareNotice, setShareNotice] = useState("");
+  const shareRequestEventIdRef = useRef("");
   const [selectedEventId, setSelectedEventId] = useState("");
   const [assistOrgUserId, setAssistOrgUserId] = useState("");
   const [assistEvents, setAssistEvents] = useState([]);
@@ -4295,6 +4322,8 @@ const AdminPage = () => {
   const [eventLoading, setEventLoading] = useState(false);
   const [eventListFrom, setEventListFrom] = useState(defaultEventListFromDate);
   const [eventListTo, setEventListTo] = useState("");
+  const [sharedEventListFrom, setSharedEventListFrom] = useState(sharedEventListFromDate);
+  const [sharedEventListTo, setSharedEventListTo] = useState("");
   const [bookings, setBookings] = useState([]);
   const [programItems, setProgramItems] = useState([]);
   const [programForm, setProgramForm] = useState({ time: "", description: "" });
@@ -4419,10 +4448,13 @@ const AdminPage = () => {
     }
   }, [token]);
   const ownSelectedEvent = events.find((item) => String(item.id) === String(selectedEventId)) || null;
+  const sharedSelectedEvent = sharedEvents.find((item) => String(item.id) === String(selectedEventId)) || null;
   const selectedEvent =
     ownSelectedEvent ||
+    sharedSelectedEvent ||
     (assistedEvent && String(assistedEvent.id) === String(selectedEventId) ? assistedEvent : null);
-  const isAssistingOrganizationEvent = Boolean(selectedEvent && !ownSelectedEvent);
+  const isSharedWithMeEvent = Boolean(sharedSelectedEvent && !ownSelectedEvent);
+  const isAssistingOrganizationEvent = Boolean(selectedEvent && !ownSelectedEvent && !isSharedWithMeEvent);
   const [bookingColumnVisibility, setBookingColumnVisibility] = useState(() => ({
     ...DEFAULT_BOOKING_COLUMN_VISIBILITY
   }));
@@ -4775,7 +4807,9 @@ const AdminPage = () => {
   });
   const profileShowsVatRate = isAssistingOrganizationEvent
     ? assistOwnerVatExempt !== true
-    : profileForm.vatExempt !== true;
+    : isSharedWithMeEvent
+      ? sharedSelectedEvent?.ownerVatExempt !== true
+      : profileForm.vatExempt !== true;
   const [activeSubscriptionPlan, setActiveSubscriptionPlan] = useState("bas");
   const [organizerMessages, setOrganizerMessages] = useState([]);
   const [organizerMessagesOpen, setOrganizerMessagesOpen] = useState(false);
@@ -4885,6 +4919,16 @@ const AdminPage = () => {
   const [adminAnonymizeConfirmRequestId, setAdminAnonymizeConfirmRequestId] = useState(null);
   const [adminOrganizations, setAdminOrganizations] = useState([]);
   const [adminOrganizationsLoading, setAdminOrganizationsLoading] = useState(false);
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [createUserForm, setCreateUserForm] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    password: ""
+  });
+  const [createUserError, setCreateUserError] = useState("");
+  const [createUserSaving, setCreateUserSaving] = useState(false);
+  const [createUserNotice, setCreateUserNotice] = useState("");
   const [adminOrgSavingProfileId, setAdminOrgSavingProfileId] = useState(null);
   const [adminDeleteProfileConfirm, setAdminDeleteProfileConfirm] = useState(null);
   const [adminDeleteProfileLoading, setAdminDeleteProfileLoading] = useState(false);
@@ -5211,10 +5255,118 @@ const AdminPage = () => {
     setEvents(data.events || []);
   };
 
+  const loadSharedEvents = async (authToken) => {
+    const response = await fetch(`${API_BASE}/admin/shared-events`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    });
+    if (response.status === 401) {
+      clearAuth();
+      throw new Error("Unauthorized");
+    }
+    if (!response.ok) {
+      throw new Error("Shared events fetch failed");
+    }
+    const data = await response.json();
+    setSharedEvents(data.events || []);
+  };
+
+  shareRequestEventIdRef.current = String(selectedEventId || "");
+
+  const loadEventShares = async (eventId, { quiet = false } = {}) => {
+    const requestedId = String(eventId || "");
+    setEventSharesLoading(true);
+    if (!quiet) setShareError("");
+    try {
+      const response = await fetch(`${API_BASE}/admin/events/${eventId}/shares`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (shareRequestEventIdRef.current !== requestedId) return;
+      if (response.status === 401) {
+        clearAuth();
+        throw new Error("Sessionen har gått ut. Logga in igen.");
+      }
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte hämta delningar.");
+      }
+      setEventShares(data.shares || []);
+    } catch (error) {
+      if (shareRequestEventIdRef.current !== requestedId) return;
+      if (!quiet) {
+        setEventShares([]);
+        setShareError(error.message || "Kunde inte hämta delningar.");
+      }
+    } finally {
+      if (shareRequestEventIdRef.current === requestedId) setEventSharesLoading(false);
+    }
+  };
+
+  const submitEventShare = async (event) => {
+    event.preventDefault();
+    const email = shareEmail.trim();
+    if (!token || !selectedEventId) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setShareNotice("");
+      setShareError("Ange en giltig e-postadress.");
+      return;
+    }
+    setShareSubmitting(true);
+    setShareError("");
+    setShareNotice("");
+    try {
+      const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}/shares`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ email })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte dela eventet.");
+      }
+      setShareEmail("");
+      setShareNotice(`Eventet delas nu med ${data.share?.email || email}.`);
+      setEventShares((prev) => {
+        const next = data.share ? [...prev.filter((item) => item.id !== data.share.id), data.share] : prev;
+        return next.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+      });
+    } catch (error) {
+      setShareError(error.message || "Kunde inte dela eventet.");
+    } finally {
+      setShareSubmitting(false);
+    }
+  };
+
+  const removeEventShare = async (shareId) => {
+    if (!token || !selectedEventId) return;
+    setShareRemovingId(shareId);
+    setShareError("");
+    setShareNotice("");
+    try {
+      const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}/shares/${shareId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte ta bort delningen.");
+      }
+      setEventShares((prev) => prev.filter((item) => item.id !== shareId));
+      setShareNotice("Delningen är borttagen.");
+    } catch (error) {
+      setShareError(error.message || "Kunde inte ta bort delningen.");
+    } finally {
+      setShareRemovingId(null);
+    }
+  };
+
   const dismissEventNewBookings = (eventId) => {
-    setEvents((prev) =>
-      prev.map((ev) => (String(ev.id) === String(eventId) ? { ...ev, newBookingCount: 0 } : ev))
-    );
+    const clearCount = (prev) =>
+      prev.map((ev) => (String(ev.id) === String(eventId) ? { ...ev, newBookingCount: 0 } : ev));
+    setEvents(clearCount);
+    setSharedEvents(clearCount);
     if (!token) return;
     fetch(`${API_BASE}/admin/events/${eventId}/seen-bookings`, {
       method: "POST",
@@ -5243,6 +5395,20 @@ const AdminPage = () => {
     );
     setAssistEvents((prev) =>
       prev.map((ev) => (String(ev.id) === String(eventRow.id) ? { ...ev, ...eventRow } : ev))
+    );
+    setSharedEvents((prev) =>
+      prev.map((ev) =>
+        String(ev.id) === String(eventRow.id)
+          ? {
+              ...ev,
+              ...eventRow,
+              sharedByName: ev.sharedByName,
+              sharedByOrganization: ev.sharedByOrganization,
+              ownerVatExempt: ev.ownerVatExempt,
+              newBookingCount: eventRow.newBookingCount ?? ev.newBookingCount ?? 0
+            }
+          : ev
+      )
     );
   };
 
@@ -5403,6 +5569,8 @@ const AdminPage = () => {
       setPricesAdmin([]);
       setDiscounts([]);
       setEvents([]);
+      setSharedEvents([]);
+      setShareModalOpen(false);
       setSelectedEventId("");
       setAssistOrgUserId("");
       setAssistEvents([]);
@@ -5419,10 +5587,27 @@ const AdminPage = () => {
         setEvents([]);
         clearAuth();
       });
+    loadSharedEvents(token).catch((error) => {
+      if (error?.message === "Unauthorized") return;
+      setSharedEvents([]);
+    });
     loadProfile(token).catch(() => {});
     // Ladda avgiftskonfiguration direkt vid inloggning så Hjälp visar rätt belopp (t.ex. 1000 kr / 100 kr)
     loadPayoutSummary(token).catch(() => {});
   }, [token]);
+
+  useEffect(() => {
+    setShareModalOpen(false);
+    setShareEmail("");
+    setShareError("");
+    setShareNotice("");
+    setEventShares([]);
+  }, [selectedEventId]);
+
+  useEffect(() => {
+    if (!token || !selectedEventId || !ownSelectedEvent || adminSection !== "bookings") return;
+    loadEventShares(selectedEventId, { quiet: true });
+  }, [token, selectedEventId, ownSelectedEvent?.id, adminSection]);
 
   const adminSectionFromUrlApplied = useRef(false);
   useEffect(() => {
@@ -5430,7 +5615,7 @@ const AdminPage = () => {
       return;
     }
     const sectionParam = new URLSearchParams(window.location.search).get("section");
-    const allowedSections = ["home", "profile", "bookings", "frontpage", "settings", "checkin", "payout", "admin", "help"];
+    const allowedSections = ["home", "profile", "bookings", "frontpage", "settings", "statistics", "checkin", "payout", "admin", "help"];
     if (!sectionParam || !allowedSections.includes(sectionParam)) {
       return;
     }
@@ -5471,7 +5656,7 @@ const AdminPage = () => {
       return;
     }
     if (!selectedEventId) {
-      if (["bookings", "frontpage", "settings", "checkin"].includes(adminSection)) {
+      if (["bookings", "frontpage", "settings", "statistics", "checkin"].includes(adminSection)) {
         setAdminSection("home");
       }
       if (adminSection !== "payout" && adminSection !== "profile" && adminSection !== "admin" && adminSection !== "help") return;
@@ -6008,6 +6193,54 @@ const AdminPage = () => {
       setPremiumDiscountMessage(err.message || "Kunde inte ta bort rabattkoden.");
     } finally {
       setPremiumDiscountSaving(false);
+    }
+  };
+
+  const closeCreateUserModal = () => {
+    if (createUserSaving) return;
+    setCreateUserOpen(false);
+    setCreateUserError("");
+  };
+
+  const submitCreateUser = async (event) => {
+    event.preventDefault();
+    if (!token || createUserSaving) return;
+    const firstName = createUserForm.firstName.trim();
+    const lastName = createUserForm.lastName.trim();
+    const email = createUserForm.email.trim();
+    const password = createUserForm.password;
+    if (!firstName || !lastName || !email || !password) {
+      setCreateUserError("Fyll i förnamn, efternamn, e-post och lösenord.");
+      return;
+    }
+    const passwordError = getPasswordStrengthError(password);
+    if (passwordError) {
+      setCreateUserError(passwordError);
+      return;
+    }
+    setCreateUserError("");
+    setCreateUserSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/admin/users/create`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ firstName, lastName, email, password })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte skapa användaren.");
+      }
+      setCreateUserForm({ firstName: "", lastName: "", email: "", password: "" });
+      setCreateUserOpen(false);
+      setCreateUserNotice(`Kontot för ${firstName} ${lastName} är skapat. Personen loggar in med ${email}.`);
+      await loadAdminOrganizations();
+    } catch (err) {
+      setCreateUserError(err?.message || "Kunde inte skapa användaren.");
+    } finally {
+      setCreateUserSaving(false);
     }
   };
 
@@ -6953,6 +7186,8 @@ const AdminPage = () => {
     setToken("");
     setBookings([]);
     setEvents([]);
+    setSharedEvents([]);
+    setShareModalOpen(false);
     setSelectedEventId("");
     setAssistOrgUserId("");
     setAssistEvents([]);
@@ -10382,6 +10617,19 @@ const AdminPage = () => {
             <button
               type="button"
               className={`admin-nav-item ${
+                !selectedEventId ? "is-disabled" : adminSection === "statistics" ? "is-active" : ""
+              }`}
+              disabled={!selectedEventId}
+              onClick={() => {
+                setAdminSection("statistics");
+                setAdminMenuOpen(false);
+              }}
+            >
+              Statistik{!selectedEventId ? " (Välj event)" : ""}
+            </button>
+            <button
+              type="button"
+              className={`admin-nav-item ${
                 !selectedEventId ? "is-disabled" : adminSection === "checkin" ? "is-active" : ""
               }`}
               disabled={!selectedEventId}
@@ -13223,13 +13471,133 @@ const AdminPage = () => {
               </div>
             ) : null}
 
+            {createUserOpen ? (
+              <div className="modal-overlay" onClick={closeCreateUserModal} role="presentation">
+                <div
+                  className="modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="create-user-title"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div className="modal-header">
+                    <h3 id="create-user-title">Skapa användare</h3>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={closeCreateUserModal}
+                      aria-label="Stäng"
+                      disabled={createUserSaving}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <form onSubmit={submitCreateUser}>
+                    <div className="modal-body">
+                      <p className="muted" style={{ marginTop: 0 }}>
+                        Kontot aktiveras direkt. Personen loggar in med e-postadressen och lösenordet.
+                      </p>
+                      <label className="field">
+                        <span className="field-label">Förnamn</span>
+                        <input
+                          type="text"
+                          autoComplete="given-name"
+                          value={createUserForm.firstName}
+                          onChange={(event) => {
+                            setCreateUserForm((prev) => ({ ...prev, firstName: event.target.value }));
+                            setCreateUserError("");
+                          }}
+                          required
+                          maxLength={80}
+                          autoFocus
+                        />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Efternamn</span>
+                        <input
+                          type="text"
+                          autoComplete="family-name"
+                          value={createUserForm.lastName}
+                          onChange={(event) => {
+                            setCreateUserForm((prev) => ({ ...prev, lastName: event.target.value }));
+                            setCreateUserError("");
+                          }}
+                          required
+                          maxLength={80}
+                        />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">E-post (användare)</span>
+                        <input
+                          type="email"
+                          inputMode="email"
+                          autoComplete="off"
+                          value={createUserForm.email}
+                          onChange={(event) => {
+                            setCreateUserForm((prev) => ({ ...prev, email: event.target.value }));
+                            setCreateUserError("");
+                          }}
+                          required
+                          maxLength={200}
+                        />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Lösenord</span>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={createUserForm.password}
+                          onChange={(event) => {
+                            setCreateUserForm((prev) => ({ ...prev, password: event.target.value }));
+                            setCreateUserError("");
+                          }}
+                          required
+                        />
+                        <span className="field-hint">{PASSWORD_STRENGTH_HINT}</span>
+                      </label>
+                      {createUserError ? <p className="admin-error">{createUserError}</p> : null}
+                    </div>
+                    <div className="modal-footer">
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        onClick={closeCreateUserModal}
+                        disabled={createUserSaving}
+                      >
+                        Avbryt
+                      </button>
+                      <button type="submit" className="button" disabled={createUserSaving}>
+                        {createUserSaving ? "Skapar…" : "Skapa användare"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            ) : null}
             {adminPanelTab === "start" ? (
               <div className="admin-panel admin-panel-start">
                 <h2>Start</h2>
-                <h3 className="admin-subsection-title">Organisationer – abonnemang</h3>
-            <p className="muted" style={{ marginBottom: "1rem" }}>
-              Alla nya konton får Bas. Premium kan köpas av kunden eller tilldelas här av admin.
-            </p>
+                <div className="admin-start-table-head">
+                  <div>
+                    <h3 className="admin-subsection-title">Organisationer – abonnemang</h3>
+                    <p className="muted">
+                      Alla nya konton får Bas. Premium kan köpas av kunden eller tilldelas här av admin.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      setCreateUserForm({ firstName: "", lastName: "", email: "", password: "" });
+                      setCreateUserError("");
+                      setCreateUserNotice("");
+                      setCreateUserOpen(true);
+                    }}
+                  >
+                    Skapa användare
+                  </button>
+                </div>
+            {createUserNotice ? <p className="muted">{createUserNotice}</p> : null}
             {adminOrganizationsLoading ? (
               <p className="muted">Laddar...</p>
             ) : adminOrganizations.length === 0 ? (
@@ -14589,7 +14957,7 @@ const AdminPage = () => {
 
             <h3>3. Eventinställningar</h3>
             <p className="muted">
-              Flikarna under Eventinställningar styr anmälan, utseende och uppföljning.
+              Flikarna under Eventinställningar styr anmälan och utseende. Statistik har en egen flik.
             </p>
             <h4>Inställningar</h4>
             <ul>
@@ -14672,8 +15040,10 @@ const AdminPage = () => {
               Länkar till era profiler. Aktivera de plattformar som ska synas och välj ikonernas form och färg. Placeringen på framsidan
               styrs under Framsida, fliken Sektionsordning.
             </p>
-            <h4>Statistik</h4>
-            <p>Besök, anmälningar och intäkter för eventet. Under Formulärsvar finns diagram för kryssrutor, flerval, rullgardiner och radioknappar.</p>
+            <h3>Statistik</h3>
+            <p>
+              Egen flik till höger om Eventinställningar, med underflikarna Biljettval, Formulärsvar och Besökare.
+            </p>
 
             <h3>4. Publicera och dela din sida</h3>
             <ul>
@@ -14916,10 +15286,95 @@ const AdminPage = () => {
           </div>
         ) : null}
 
+        {shareModalOpen && ownSelectedEvent && adminSection === "bookings" ? (
+          <div className="modal-overlay" onClick={() => !shareSubmitting && setShareModalOpen(false)}>
+            <div
+              className="modal admin-share-event-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="share-event-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h3 id="share-event-title">Dela eventbehörighet</h3>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => setShareModalOpen(false)}
+                  aria-label="Stäng"
+                  disabled={shareSubmitting}
+                >
+                  ✕
+                </button>
+              </div>
+              <form onSubmit={submitEventShare}>
+                <div className="modal-body">
+                  <p className="muted" style={{ marginTop: 0 }}>
+                    Ange e-postadressen till ett befintligt konto. Personen kan se och redigera det här eventet, men inte begära utbetalning.
+                  </p>
+                  <label className="field">
+                    <span className="field-label">E-postadress</span>
+                    <input
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      value={shareEmail}
+                      placeholder="namn@exempel.se"
+                      onChange={(event) => {
+                        setShareEmail(event.target.value);
+                        setShareError("");
+                        setShareNotice("");
+                      }}
+                      required
+                    />
+                  </label>
+                  {shareError ? <p className="admin-error">{shareError}</p> : null}
+                  {shareNotice ? <p className="muted">{shareNotice}</p> : null}
+                  <h4 className="admin-share-list-title">Delas med</h4>
+                  {eventSharesLoading ? <p className="muted">Laddar…</p> : null}
+                  {!eventSharesLoading && eventShares.length === 0 ? (
+                    <p className="muted">Eventet är inte delat med någon ännu.</p>
+                  ) : null}
+                  {eventShares.length > 0 ? (
+                    <ul className="admin-share-list">
+                      {eventShares.map((share) => (
+                        <li key={share.id}>
+                          <span className="admin-share-email">{share.email}</span>
+                          <button
+                            type="button"
+                            className="button button-outline button-small"
+                            disabled={shareRemovingId === share.id}
+                            onClick={() => removeEventShare(share.id)}
+                          >
+                            {shareRemovingId === share.id ? "Tar bort…" : "Ta bort"}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => setShareModalOpen(false)}
+                    disabled={shareSubmitting}
+                  >
+                    Stäng
+                  </button>
+                  <button className="button" type="submit" disabled={shareSubmitting || !shareEmail.trim()}>
+                    {shareSubmitting ? "Delar…" : "Dela"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
+
         {token &&
         isAssistingOrganizationEvent &&
         selectedEvent &&
-        (adminSection === "bookings" || adminSection === "frontpage" || adminSection === "settings" || adminSection === "checkin") ? (
+        (adminSection === "bookings" || adminSection === "frontpage" || adminSection === "settings" || adminSection === "statistics" || adminSection === "checkin") ? (
           <div className="admin-assist-banner" role="status">
             Du redigerar <strong>{selectedEvent.name}</strong>
             {assistOrgLabel ? (
@@ -14932,12 +15387,34 @@ const AdminPage = () => {
           </div>
         ) : null}
 
-        {token && selectedEventId && (adminSection === "bookings" || adminSection === "frontpage" || adminSection === "settings" || adminSection === "checkin") ? (
+        {token &&
+        isSharedWithMeEvent &&
+        selectedEvent &&
+        (adminSection === "bookings" || adminSection === "frontpage" || adminSection === "settings" || adminSection === "statistics" || adminSection === "checkin") ? (
+          <div className="admin-assist-banner" role="status">
+            Det här eventet delas med dig
+            {sharedSelectedEvent?.sharedByName || sharedSelectedEvent?.sharedByOrganization ? (
+              <>
+                {" "}
+                av{" "}
+                {sharedSelectedEvent?.sharedByName ? <strong>{sharedSelectedEvent.sharedByName}</strong> : null}
+                {sharedSelectedEvent?.sharedByName && sharedSelectedEvent?.sharedByOrganization ? ", " : null}
+                {sharedSelectedEvent?.sharedByOrganization ? (
+                  <strong>{sharedSelectedEvent.sharedByOrganization}</strong>
+                ) : null}
+              </>
+            ) : null}
+            . Du kan redigera det, men inte begära utbetalning.
+          </div>
+        ) : null}
+
+        {token && selectedEventId && (adminSection === "bookings" || adminSection === "frontpage" || adminSection === "settings" || adminSection === "statistics" || adminSection === "checkin") ? (
           <nav className="admin-event-tabs" role="tablist" aria-label="Event">
             {[
               { id: "bookings", label: "Bokningar" },
               { id: "frontpage", label: "Framsida" },
               { id: "settings", label: "Eventinställningar" },
+              { id: "statistics", label: "Statistik" },
               { id: "checkin", label: "QR-kod incheckning" }
             ].map((tab) => (
               <button
@@ -15398,6 +15875,151 @@ const AdminPage = () => {
                     ) : null}
                   </div>
                 ) : null}
+                {sharedEvents.length > 0 ? (
+                  <div className="admin-shared-events">
+                    <h2>Event som delas med dig</h2>
+                    <p className="muted">
+                      Du kan öppna och redigera dessa event. Utbetalning kan bara begäras av ägaren.
+                    </p>
+                    <div className="admin-event-list-filter">
+                      <div className="field-row">
+                        <label className="field">
+                          <span className="field-label">Visa från</span>
+                          <input
+                            type="date"
+                            value={sharedEventListFrom}
+                            onChange={(event) => setSharedEventListFrom(event.target.value)}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Visa till</span>
+                          <input
+                            type="date"
+                            value={sharedEventListTo}
+                            onChange={(event) => setSharedEventListTo(event.target.value)}
+                          />
+                        </label>
+                        <div className="admin-actions">
+                          <button
+                            className="button button-outline"
+                            type="button"
+                            onClick={() => {
+                              setSharedEventListFrom(eventListFromOneYearAgo());
+                              setSharedEventListTo("");
+                            }}
+                          >
+                            Ett år tillbaka
+                          </button>
+                          <button
+                            className="button button-outline"
+                            type="button"
+                            onClick={() => {
+                              setSharedEventListFrom("");
+                              setSharedEventListTo("");
+                            }}
+                          >
+                            Visa alla
+                          </button>
+                          <button
+                            className="button button-outline"
+                            type="button"
+                            onClick={() => {
+                              setSharedEventListFrom(sharedEventListFromDate());
+                              setSharedEventListTo("");
+                            }}
+                          >
+                            Rensa filter
+                          </button>
+                        </div>
+                      </div>
+                      <p className="muted">
+                        {!sharedEventListTo && sharedEventListFrom === sharedEventListFromDate()
+                          ? "Visar event från tre månader tillbaka och alla kommande."
+                          : !sharedEventListFrom && !sharedEventListTo
+                            ? "Visar alla event som delas med dig."
+                            : "Visar event i det valda intervallet."}
+                      </p>
+                    </div>
+                    {sharedEvents.some((item) => eventMatchesDateFilter(item, sharedEventListFrom, sharedEventListTo)) ? (
+                    <div className="partner-grid admin-event-grid">
+                      {sharedEvents.filter((item) => eventMatchesDateFilter(item, sharedEventListFrom, sharedEventListTo)).map((item) => {
+                        const dateLabel = formatAdminEventDateLabel(item.event_start_date, item.event_end_date);
+                        return (
+                          <div
+                            key={item.id}
+                            role="button"
+                            tabIndex={0}
+                            className="partner-card admin-event-card"
+                            onClick={() => openOwnEvent(item)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openOwnEvent(item);
+                              }
+                            }}
+                          >
+                            {Number(item.newBookingCount) > 0 ? (
+                              <span className="admin-event-new-bookings">
+                                <svg className="admin-event-new-bookings-icon" viewBox="0 0 32 32" aria-hidden="true">
+                                  <path
+                                    className="admin-event-bell-wave admin-event-bell-wave-1"
+                                    d="M24.2 9.2c1.5 1.7 2.3 3.8 2.3 6"
+                                    fill="none"
+                                    stroke="#7dd3f7"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                  />
+                                  <path
+                                    className="admin-event-bell-wave admin-event-bell-wave-2"
+                                    d="M26.8 6.6c2.3 2.6 3.5 5.6 3.5 8.8"
+                                    fill="none"
+                                    stroke="#7dd3f7"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                  />
+                                  <g className="admin-event-bell">
+                                    <path
+                                      fill="#556678"
+                                      d="M16 3.4a1.35 1.35 0 0 1 1.35 1.35v.55A6.7 6.7 0 0 1 22.9 12v3.1l1.7 2.9a1.15 1.15 0 0 1-1 1.75H8.4a1.15 1.15 0 0 1-1-1.75l1.7-2.9V12a6.7 6.7 0 0 1 5.55-6.7v-.55A1.35 1.35 0 0 1 16 3.4z"
+                                    />
+                                    <circle cx="16" cy="22.7" r="2.05" fill="#7dd3f7" />
+                                  </g>
+                                </svg>
+                                <span className="admin-event-new-bookings-count">
+                                  {item.newBookingCount > 99 ? "99+" : item.newBookingCount}
+                                </span>
+                                <span className="sr-only">
+                                  {item.newBookingCount === 1
+                                    ? "1 ny anmälan sedan senaste inloggningen"
+                                    : `${item.newBookingCount} nya anmälningar sedan senaste inloggningen`}
+                                </span>
+                              </span>
+                            ) : null}
+                            <div className="admin-event-icon" aria-hidden="true">
+                              📅
+                            </div>
+                            <div className="partner-name admin-event-name">{item.name}</div>
+                            {dateLabel && dateLabel !== "–" ? <div className="admin-event-date">{dateLabel}</div> : null}
+                            <div className="admin-event-shared-by">
+                              {item.sharedByName ? (
+                                <div className="admin-event-date">Delas av {item.sharedByName}</div>
+                              ) : null}
+                              {item.sharedByOrganization ? (
+                                <div className="admin-event-date">{item.sharedByOrganization}</div>
+                              ) : null}
+                              {!item.sharedByName && !item.sharedByOrganization ? (
+                                <div className="admin-event-date">Delas med dig</div>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    ) : (
+                      <p className="muted">Inga event i det valda intervallet.</p>
+                    )}
+                  </div>
+                ) : null}
               </div>
           ) : null}
           </div>
@@ -15580,9 +16202,42 @@ const AdminPage = () => {
 
           {token && selectedEventId && adminSection === "bookings" ? (
             <div className="section admin-bookings">
-              {selectedEvent?.name ? (
-                <h2 className="admin-bookings-event-name">{selectedEvent.name}</h2>
-              ) : null}
+              <div className="admin-bookings-event-head">
+                {selectedEvent?.name ? (
+                  <h2 className="admin-bookings-event-name">{selectedEvent.name}</h2>
+                ) : (
+                  <span />
+                )}
+                {ownSelectedEvent ? (
+                  <button
+                    type="button"
+                    className={`button button-outline admin-share-event-button${eventShares.length > 0 ? " is-active" : ""}`}
+                    aria-label={
+                      eventShares.length > 0
+                        ? `Dela eventbehörighet, delas med ${eventShares.length} ${eventShares.length === 1 ? "konto" : "konton"}`
+                        : "Dela eventbehörighet"
+                    }
+                    title={
+                      eventShares.length > 0
+                        ? `Delas med ${eventShares.length} ${eventShares.length === 1 ? "konto" : "konton"}`
+                        : "Dela eventbehörighet"
+                    }
+                    onClick={() => {
+                      setShareEmail("");
+                      setShareError("");
+                      setShareNotice("");
+                      setShareModalOpen(true);
+                      loadEventShares(selectedEventId);
+                    }}
+                  >
+                    <ShareEventIcon />
+                    Dela eventbehörighet
+                    {eventShares.length > 0 ? (
+                      <span className="admin-share-event-count">{eventShares.length}</span>
+                    ) : null}
+                  </button>
+                ) : null}
+              </div>
               <div className="admin-event-url-row">
                 <label className="field">
                   <span className="field-label">Sidans URL</span>
@@ -15618,8 +16273,7 @@ const AdminPage = () => {
                 vatLabel={bookingsVatRateLabel}
                 pageViews={adminEventViews}
                 onMoreClick={() => {
-                  setAdminSection("settings");
-                  setEventSettingsTab("statistics");
+                  setAdminSection("statistics");
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
               />
@@ -18027,15 +18681,6 @@ const AdminPage = () => {
                   >
                     Sociala medier
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    className={`admin-main-tab ${eventSettingsTab === "statistics" ? "is-active" : ""}`}
-                    aria-selected={eventSettingsTab === "statistics"}
-                    onClick={() => setEventSettingsTab("statistics")}
-                  >
-                    Statistik
-                  </button>
                 </nav>
               </div>
               <div className="admin-tabbed-frame__body">
@@ -19958,24 +20603,27 @@ const AdminPage = () => {
                 </div>
               </div>
                 ) : null}
-                {eventSettingsTab === "statistics" ? (
-                  <EventAnalytics
-                    apiBase={API_BASE}
-                    token={token}
-                    eventId={selectedEventId}
-                    bookings={bookings}
-                    formFields={customFieldsAdmin}
-                    overview={{
-                      paidCount,
-                      freeCount,
-                      totalCount: totalBookingCount,
-                      revenueText: paidTotalText,
-                      vatLabel: bookingsVatRateLabel,
-                      pageViews: adminEventViews
-                    }}
-                  />
-                ) : null}
               </div>
+            </div>
+          ) : null}
+
+          {token && selectedEventId && adminSection === "statistics" ? (
+            <div className="section admin-tabbed-frame">
+              <EventAnalytics
+                apiBase={API_BASE}
+                token={token}
+                eventId={selectedEventId}
+                bookings={bookings}
+                formFields={customFieldsAdmin}
+                overview={{
+                  paidCount,
+                  freeCount,
+                  totalCount: totalBookingCount,
+                  revenueText: paidTotalText,
+                  vatLabel: bookingsVatRateLabel,
+                  pageViews: adminEventViews
+                }}
+              />
             </div>
           ) : null}
 

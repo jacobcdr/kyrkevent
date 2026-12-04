@@ -121,6 +121,7 @@ export function EventOverviewStats({
   revenueText = "0,00",
   vatLabel = "–",
   pageViews = 0,
+  includeKeys,
   onMoreClick
 }) {
   const items = [
@@ -130,10 +131,10 @@ export function EventOverviewStats({
     { key: "revenue", label: "Totala intäkter", value: `${revenueText} SEK`, tone: "gold" },
     { key: "vat", label: "Momssats", value: vatLabel || "–", tone: "slate" },
     { key: "views", label: "Besök på eventsidan", value: Number(pageViews).toLocaleString("sv-SE"), tone: "teal" }
-  ];
+  ].filter((item) => !includeKeys || includeKeys.includes(item.key));
 
   return (
-    <div className={`stats-overview${onMoreClick ? "" : " stats-overview--divided"}`}>
+    <div className={`stats-overview${includeKeys ? " stats-overview--tab" : onMoreClick ? "" : " stats-overview--divided"}`}>
       <div className={`stats-overview-grid${onMoreClick ? " stats-overview-grid--with-more" : ""}`}>
         {items.map((item) => (
           <div key={item.key} className={`stats-overview-card stats-overview-card--${item.tone}`}>
@@ -198,8 +199,7 @@ function CheckInChart({ checkIn }) {
           </p>
           <div className="ticket-donut">
             <div className="ticket-donut-chart" aria-hidden="true">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+                <PieChart width={220} height={220} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
                   <Pie
                     data={slices}
                     dataKey="count"
@@ -226,7 +226,6 @@ function CheckInChart({ checkIn }) {
                     ))}
                   </Pie>
                 </PieChart>
-              </ResponsiveContainer>
               {highlighted ? (
                 <div className="ticket-donut-center">
                   <strong>{highlighted.percent}%</strong>
@@ -284,8 +283,7 @@ function TicketSalesDonut({ ticketSales, checkIn }) {
       ) : (
         <div className="ticket-donut">
           <div className="ticket-donut-chart" aria-hidden="true">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+              <PieChart width={220} height={220} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
                 <Pie
                   data={types}
                   dataKey="count"
@@ -312,7 +310,6 @@ function TicketSalesDonut({ ticketSales, checkIn }) {
                   ))}
                 </Pie>
               </PieChart>
-            </ResponsiveContainer>
             {highlighted ? (
               <div className="ticket-donut-center">
                 <strong>{highlighted.percent}%</strong>
@@ -374,8 +371,7 @@ function SectionAttentionDonut({ rows }) {
       ) : (
         <div className="ticket-donut">
           <div className="ticket-donut-chart" aria-hidden="true">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+              <PieChart width={220} height={220} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
                 <Pie
                   data={slices}
                   dataKey="percent"
@@ -402,7 +398,6 @@ function SectionAttentionDonut({ rows }) {
                   ))}
                 </Pie>
               </PieChart>
-            </ResponsiveContainer>
             {highlighted ? (
               <div className="ticket-donut-center">
                 <strong>{highlighted.percent}%</strong>
@@ -625,8 +620,7 @@ function FormChoiceStats({ bookings, formFields, apiBase, token, eventId }) {
               ) : (
                 <div className="ticket-donut form-choice-donut">
                   <div className="ticket-donut-chart" aria-hidden="true">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+                      <PieChart width={220} height={220} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
                         <Pie
                           data={slices}
                           dataKey="count"
@@ -653,7 +647,6 @@ function FormChoiceStats({ bookings, formFields, apiBase, token, eventId }) {
                           ))}
                         </Pie>
                       </PieChart>
-                    </ResponsiveContainer>
                     {highlighted ? (
                       <div className="ticket-donut-center">
                         <strong>{highlighted.percent}%</strong>
@@ -701,6 +694,7 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
   const [error, setError] = useState("");
   const [reportExporting, setReportExporting] = useState(false);
   const [reportError, setReportError] = useState("");
+  const [statsTab, setStatsTab] = useState("tickets");
 
   const analyticsParams = useCallback(() => {
     const params = new URLSearchParams({
@@ -834,29 +828,61 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
       ? `Unika besökare per timme – ${formatDayLong(data.from)}`
       : "Unika besökare över tid";
 
-  return (
-    <div className="section event-analytics">
-      {overview ? <EventOverviewStats {...overview} /> : null}
+  const ticketOverviewKeys = ["paid", "free", "total", "revenue", "vat"];
 
-      {data ? (
-        <TicketSalesDonut ticketSales={data.ticketSales} checkIn={data.checkIn} />
-      ) : loading ? (
-        <div className="ticket-donut-section">
-          <h2>Biljettstatistik</h2>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Laddar biljettfördelning…
-          </p>
-        </div>
+  return (
+    <>
+      <div className="admin-tabbed-frame__bar">
+        <nav className="admin-main-tabs" role="tablist" aria-label="Statistik">
+          {[
+            { id: "tickets", label: "Biljettval" },
+            { id: "form", label: "Formulärsvar" },
+            { id: "visitors", label: "Besökare" }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              className={`admin-main-tab ${statsTab === tab.id ? "is-active" : ""}`}
+              aria-selected={statsTab === tab.id}
+              onClick={() => setStatsTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      <div className="admin-tabbed-frame__body">
+
+      {statsTab === "tickets" ? (
+        <>
+        {overview ? <EventOverviewStats {...overview} includeKeys={ticketOverviewKeys} /> : null}
+        {data ? (
+          <TicketSalesDonut ticketSales={data.ticketSales} checkIn={data.checkIn} />
+        ) : loading ? (
+          <div className="ticket-donut-section">
+            <h2>Biljettstatistik</h2>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Laddar biljettfördelning…
+            </p>
+          </div>
+        ) : error ? (
+          <p className="field-hint field-hint-error">{error}</p>
+        ) : null}
+        </>
       ) : null}
 
-      <FormChoiceStats
-        bookings={bookings}
-        formFields={formFields}
-        apiBase={apiBase}
-        token={token}
-        eventId={eventId}
-      />
+      {statsTab === "form" ? (
+        <FormChoiceStats
+          bookings={bookings}
+          formFields={formFields}
+          apiBase={apiBase}
+          token={token}
+          eventId={eventId}
+        />
+      ) : null}
 
+      {statsTab === "visitors" ? (
       <section className="event-analytics-visit">
       <div className="event-analytics-visit-head">
         <h2>Besöksstatistik på sidan</h2>
@@ -881,6 +907,21 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
         samlas in från och med att denna funktion är aktiv. Plats på kartan baseras på ungefärlig
         IP-geolokalisering.
       </p>
+
+      <div className="stats-overview stats-overview--tab">
+        <div className="stats-overview-grid">
+          <div className="stats-overview-card stats-overview-card--teal">
+            <span>Totalt besök på eventsidan</span>
+            <strong>{Number(overview?.pageViews ?? data?.lifetimeViews ?? 0).toLocaleString("sv-SE")}</strong>
+          </div>
+          <div className="stats-overview-card stats-overview-card--slate">
+            <span>Totalt unika sedan start</span>
+            <strong>
+              {data ? (data.lifetimeUniqueVisitors?.toLocaleString("sv-SE") ?? "0") : "–"}
+            </strong>
+          </div>
+        </div>
+      </div>
 
       <div className="event-analytics-presets">
         {[
@@ -1007,22 +1048,12 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
                 </strong>
               </div>
             ) : null}
-            <div className="stats-overview-card stats-overview-card--slate">
-              <span>Totalt unika sedan start</span>
-              <strong>{data.lifetimeUniqueVisitors?.toLocaleString("sv-SE") ?? 0}</strong>
-            </div>
-            {overview ? null : (
-              <div className="stats-overview-card stats-overview-card--teal">
-                <span>Totalt sidvisningar sedan start</span>
-                <strong>{data.lifetimeViews?.toLocaleString("sv-SE") ?? 0}</strong>
-              </div>
-            )}
           </div>
 
           {chartData.length > 0 ? (
             <div className="event-analytics-chart-wrap">
               <h3 className="admin-subsection-title">{title}</h3>
-              <ResponsiveContainer width="100%" height={300}>
+              <ResponsiveContainer width="100%" height={300} minWidth={0} initialDimension={{ width: 640, height: 300 }}>
                 <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
@@ -1185,6 +1216,8 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
         </>
       ) : null}
       </section>
-    </div>
+      ) : null}
+      </div>
+    </>
   );
 }

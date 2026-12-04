@@ -491,6 +491,13 @@ const adminEmailLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false
 });
+const eventShareLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: "För många delningsförsök. Försök igen om en stund." }
+});
 const refundLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 20,
@@ -1328,8 +1335,16 @@ const normalizeEventVatRatePercent = (value) => {
   return ALLOWED_EVENT_VAT_RATES.includes(n) ? n : 25;
 };
 
+const eventSharedWithUserCondition = (eventAlias, userParam) =>
+  `EXISTS (
+    SELECT 1 FROM event_shares es
+    WHERE es.event_id = ${eventAlias}.id
+      AND es.shared_with_user_id = ${userParam}
+      AND es.owner_user_id = ${eventAlias}.user_id
+  )`;
+
 const eventVisibleToUserCondition = (eventAlias, userParam) =>
-  `(${eventAlias}.user_id = ${userParam} OR EXISTS (SELECT 1 FROM admin_users au WHERE au.id = ${userParam} AND au.is_superadmin = TRUE))`;
+  `(${eventAlias}.user_id = ${userParam} OR ${eventSharedWithUserCondition(eventAlias, userParam)} OR EXISTS (SELECT 1 FROM admin_users au WHERE au.id = ${userParam} AND au.is_superadmin = TRUE))`;
 
 const ensureEventOwnership = async (eventId, userId, res) => {
   const resolvedEventId = normalizeEventId(eventId);
@@ -1347,6 +1362,30 @@ const ensureEventOwnership = async (eventId, userId, res) => {
   }
   return resolvedEventId;
 };
+
+const ensureEventOwner = async (eventId, userId, res) => {
+  const resolvedEventId = normalizeEventId(eventId);
+  if (!resolvedEventId) {
+    res.status(400).json({ ok: false, error: "Missing event" });
+    return null;
+  }
+  const result = await pool.query(
+    "SELECT id FROM events WHERE id = $1 AND user_id = $2",
+    [resolvedEventId, userId]
+  );
+  if (result.rowCount === 0) {
+    res.status(404).json({ ok: false, error: "Eventet hittades inte." });
+    return null;
+  }
+  return resolvedEventId;
+};
+
+const MAX_EVENT_SHARES = 25;
+
+const normalizeShareEmail = (value) => String(value || "").trim().toLowerCase();
+
+const isPlausibleShareEmail = (email) =>
+  email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
 const defaultSectionVisibility = {
   showProgram: false,
@@ -6257,7 +6296,15 @@ app.post("/admin/events/:id/seen-bookings", requireAdmin, async (req, res) => {
   }
   try {
     const owned = await pool.query(
-      "SELECT id FROM events WHERE id = $1 AND user_id = $2",
+      `
+        SELECT e.id
+        FROM events e
+        WHERE e.id = $1
+          AND (
+            e.user_id = $2
+            OR ${eventSharedWithUserCondition("e", "$2")}
+          )
+      `,
       [eventId, req.userId]
     );
     if (owned.rowCount === 0) {
@@ -6313,6 +6360,183 @@ const formatMollieAmount = (amountSek) => {
   if (!Number.isFinite(n) || n <= 0) return null;
   return n.toFixed(2);
 };
+
+const mapEventShareRow = (row) => ({
+  id: row.id,
+  email: String(row.email || "").trim(),
+  createdAt: row.created_at ? new Date(row.created_at).toISOString() : null
+});
+
+app.get("/admin/shared-events", requireAdmin, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT e.id, e.slug, e.name, e.theme, e.event_start_date, e.event_end_date, e.registration_deadline,
+               e.max_participants, e.confirmation_note, COALESCE(e.vat_rate_percent, 25) AS vat_rate_percent, e.created_at,
+               COALESCE(NULLIF(TRIM(owner_profile.organization), ''), '') AS shared_by_organization,
+               COALESCE(NULLIF(TRIM(owner_profile.first_name), ''), '') AS shared_by_first_name,
+               COALESCE(NULLIF(TRIM(owner_profile.last_name), ''), '') AS shared_by_last_name,
+               COALESCE(owner_profile.vat_exempt, false) AS owner_vat_exempt,
+               (
+                 SELECT COUNT(*)::int
+                 FROM bookings b
+                 WHERE b.event_id = e.id
+                   AND b.voided_at IS NULL
+                   AND viewer.previous_login_at IS NOT NULL
+                   AND b.created_at > viewer.previous_login_at
+                   AND (seen.seen_login_at IS NULL OR b.created_at > seen.seen_login_at)
+               ) AS new_booking_count
+        FROM event_shares s
+        JOIN events e ON e.id = s.event_id AND e.user_id = s.owner_user_id
+        JOIN admin_users viewer ON viewer.id = s.shared_with_user_id
+        LEFT JOIN admin_user_profiles owner_profile ON owner_profile.user_id = e.user_id
+        LEFT JOIN admin_event_booking_seen seen ON seen.user_id = viewer.id AND seen.event_id = e.id
+        WHERE s.shared_with_user_id = $1
+          AND e.user_id IS NOT NULL
+          AND e.user_id <> $1
+        ORDER BY e.created_at DESC, e.id DESC
+      `,
+      [req.userId]
+    );
+    res.json({
+      ok: true,
+      events: (result.rows || []).map((row) => {
+        const event = formatEventDates(row);
+        const count = Number(event.new_booking_count) || 0;
+        const sharedByName = [event.shared_by_first_name, event.shared_by_last_name]
+          .map((part) => String(part || "").trim())
+          .filter(Boolean)
+          .join(" ");
+        const sharedByOrganization = String(event.shared_by_organization || "").trim();
+        const ownerVatExempt = event.owner_vat_exempt === true;
+        delete event.new_booking_count;
+        delete event.shared_by_organization;
+        delete event.shared_by_first_name;
+        delete event.shared_by_last_name;
+        delete event.owner_vat_exempt;
+        return { ...event, newBookingCount: count, sharedByName, sharedByOrganization, ownerVatExempt };
+      })
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: "Kunde inte ladda delade event." });
+  }
+});
+
+app.get("/admin/events/:id/shares", requireAdmin, async (req, res) => {
+  const eventId = await ensureEventOwner(req.params.id, req.userId, res);
+  if (!eventId) return;
+  try {
+    const result = await pool.query(
+      `
+        SELECT s.id,
+               COALESCE(NULLIF(TRIM(p.email), ''), s.shared_with_email) AS email,
+               s.created_at
+        FROM event_shares s
+        JOIN events e ON e.id = s.event_id AND e.user_id = s.owner_user_id
+        LEFT JOIN admin_user_profiles p ON p.user_id = s.shared_with_user_id
+        WHERE s.event_id = $1 AND e.user_id = $2
+        ORDER BY s.created_at ASC, s.id ASC
+      `,
+      [eventId, req.userId]
+    );
+    res.json({ ok: true, shares: (result.rows || []).map(mapEventShareRow) });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: "Kunde inte hämta delningar." });
+  }
+});
+
+app.post("/admin/events/:id/shares", eventShareLimiter, requireAdmin, async (req, res) => {
+  const eventId = await ensureEventOwner(req.params.id, req.userId, res);
+  if (!eventId) return;
+  const email = normalizeShareEmail(req.body?.email);
+  if (!isPlausibleShareEmail(email)) {
+    res.status(400).json({ ok: false, error: "Ange en giltig e-postadress." });
+    return;
+  }
+  try {
+    const countResult = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM event_shares WHERE event_id = $1 AND owner_user_id = $2",
+      [eventId, req.userId]
+    );
+    if ((countResult.rows[0]?.count || 0) >= MAX_EVENT_SHARES) {
+      res.status(400).json({ ok: false, error: `Du kan dela eventet med högst ${MAX_EVENT_SHARES} konton.` });
+      return;
+    }
+    const matches = await pool.query(
+      `
+        SELECT u.id, u.email_verified, TRIM(p.email) AS email
+        FROM admin_user_profiles p
+        JOIN admin_users u ON u.id = p.user_id
+        WHERE LOWER(TRIM(p.email)) = $1
+        ORDER BY u.email_verified DESC, u.id ASC
+        LIMIT 5
+      `,
+      [email]
+    );
+    const others = (matches.rows || []).filter((row) => Number(row.id) !== Number(req.userId));
+    if ((matches.rowCount || 0) > 0 && others.length === 0) {
+      res.status(400).json({ ok: false, error: "Du kan inte dela eventet med ditt eget konto." });
+      return;
+    }
+    const target = others[0];
+    if (!target || target.email_verified !== true) {
+      res.status(400).json({
+        ok: false,
+        error: "Det gick inte att dela eventbehörigheten med den e-postadressen."
+      });
+      return;
+    }
+    const inserted = await pool.query(
+      `
+        INSERT INTO event_shares (event_id, owner_user_id, shared_with_user_id, shared_with_email)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id, created_at
+      `,
+      [eventId, req.userId, target.id, email]
+    );
+    res.status(201).json({
+      ok: true,
+      share: mapEventShareRow({
+        id: inserted.rows[0].id,
+        email: String(target.email || email).trim(),
+        created_at: inserted.rows[0].created_at
+      })
+    });
+  } catch (error) {
+    if (error?.code === "23505") {
+      res.status(400).json({ ok: false, error: "Eventet delas redan med den e-postadressen." });
+      return;
+    }
+    res.status(500).json({ ok: false, error: "Kunde inte dela eventet." });
+  }
+});
+
+app.delete("/admin/events/:id/shares/:shareId", requireAdmin, async (req, res) => {
+  const eventId = await ensureEventOwner(req.params.id, req.userId, res);
+  if (!eventId) return;
+  const shareId = Number.parseInt(req.params.shareId, 10);
+  if (!Number.isInteger(shareId) || shareId < 1) {
+    res.status(400).json({ ok: false, error: "Ogiltig delning." });
+    return;
+  }
+  try {
+    const result = await pool.query(
+      `
+        DELETE FROM event_shares
+        WHERE id = $1 AND event_id = $2 AND owner_user_id = $3
+        RETURNING id
+      `,
+      [shareId, eventId, req.userId]
+    );
+    if (result.rowCount === 0) {
+      res.status(404).json({ ok: false, error: "Delningen hittades inte." });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: "Kunde inte ta bort delningen." });
+  }
+});
 
 const isNonTicketMolliePaymentPayload = (payload) => {
   if (!payload || typeof payload !== "object") return true;
@@ -8348,6 +8572,105 @@ app.get("/admin/event-links", requireAdmin, requireSuperAdmin, async (_req, res)
   }
 });
 
+app.post("/admin/users/create", requireAdmin, requireSuperAdmin, async (req, res) => {
+  const firstName = String(req.body?.firstName ?? "").trim().slice(0, 80);
+  const lastName = String(req.body?.lastName ?? "").trim().slice(0, 80);
+  const email = String(req.body?.email ?? "").trim().slice(0, 200);
+  const password = String(req.body?.password ?? "");
+  const username = email.toLowerCase();
+  if (!firstName || !lastName) {
+    res.status(400).json({ ok: false, error: "Ange förnamn och efternamn." });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ ok: false, error: "Ange en giltig e-postadress." });
+    return;
+  }
+  const passwordError = getPasswordStrengthError(password);
+  if (passwordError) {
+    res.status(400).json({ ok: false, error: passwordError });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  const client = await pool.connect();
+  let committed = false;
+  try {
+    await client.query("BEGIN");
+    const existingEmail = await client.query(
+      "SELECT 1 FROM admin_user_profiles WHERE LOWER(TRIM(email)) = LOWER(TRIM($1)) LIMIT 1",
+      [email]
+    );
+    if (existingEmail.rowCount > 0) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ ok: false, error: "Den här e-postadressen är redan registrerad." });
+      return;
+    }
+    const existingUsername = await client.query(
+      "SELECT 1 FROM admin_users WHERE username = $1 LIMIT 1",
+      [username]
+    );
+    if (existingUsername.rowCount > 0) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ ok: false, error: "Den här e-postadressen är redan registrerad." });
+      return;
+    }
+
+    const created = await client.query(
+      `INSERT INTO admin_users (username, password_hash, email_verified)
+       VALUES ($1, $2, TRUE)
+       RETURNING id`,
+      [username, passwordHash]
+    );
+    const newUserId = created.rows[0]?.id;
+    if (!newUserId) {
+      throw new Error("Failed to create user");
+    }
+
+    let profileCreated = false;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const profileId = generateShortProfileId();
+      try {
+        await client.query(
+          `INSERT INTO admin_user_profiles (user_id, profile_id, first_name, last_name, email, subscription_plan)
+           VALUES ($1, $2, $3, $4, $5, 'bas')`,
+          [newUserId, profileId, firstName, lastName, email]
+        );
+        profileCreated = true;
+        break;
+      } catch (error) {
+        if (error.code === "23505" && attempt < 9) continue;
+        throw error;
+      }
+    }
+    if (!profileCreated) {
+      throw new Error("Failed to create profile");
+    }
+
+    await client.query("COMMIT");
+    committed = true;
+    res.json({ ok: true, username });
+  } catch (error) {
+    if (!committed) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (_) {
+        /* transaktionen är redan avslutad */
+      }
+    }
+    console.error("POST /admin/users/create error:", error);
+    const message =
+      error?.code === "23505"
+        ? "Den här e-postadressen är redan registrerad."
+        : "Kunde inte skapa användaren.";
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: message });
+    }
+  } finally {
+    client.release();
+  }
+});
+
 app.get("/admin/organizations", requireAdmin, requireSuperAdmin, async (_req, res) => {
   try {
     const result = await pool.query(
@@ -8596,6 +8919,10 @@ app.delete("/admin/profiles/:profileId", requireAdmin, requireSuperAdmin, async 
     try {
       await client.query("BEGIN");
       await client.query("UPDATE events SET user_id = NULL WHERE user_id = $1", [targetUserId]);
+      await client.query(
+        "DELETE FROM event_shares WHERE owner_user_id = $1 OR shared_with_user_id = $1",
+        [targetUserId]
+      );
       await client.query("DELETE FROM payout_requests WHERE user_id = $1", [targetUserId]);
       await client.query("DELETE FROM admin_user_profiles WHERE user_id = $1", [targetUserId]);
       await client.query("DELETE FROM admin_users WHERE id = $1", [targetUserId]);
@@ -8767,6 +9094,12 @@ app.post("/admin/events/:eventId/anonymize-bookings", requireAdmin, async (req, 
 
 app.get("/admin/partial-payout-candidates", requireAdmin, requireSuperAdmin, async (req, res) => {
   try {
+    if (Number(eventRow.rows[0].user_id) !== Number(req.userId) && !(await userIsSuperAdmin(req.userId))) {
+      return res.status(403).json({
+        ok: false,
+        error: "Endast ägaren kan anonymisera bokningar."
+      });
+    }
     const eventsResult = await pool.query(
       `
         SELECT e.id, e.name, e.user_id, e.event_start_date, e.event_end_date,
@@ -10582,6 +10915,7 @@ app.delete("/admin/events/:id", requireAdmin, async (req, res) => {
     await client.query("DELETE FROM event_page_view_hits WHERE event_id = $1", [eventId]);
     await client.query("DELETE FROM event_page_views WHERE event_id = $1", [eventId]);
     await client.query("DELETE FROM event_section_view_days WHERE event_id = $1", [eventId]);
+    await client.query("DELETE FROM event_shares WHERE event_id = $1", [eventId]);
     await client.query("DELETE FROM event_activity_log WHERE event_id = $1", [eventId]);
     const result = await client.query(
       "DELETE FROM events WHERE id = $1 AND user_id = $2",
@@ -15650,6 +15984,26 @@ const ensureBookingsTable = async () => {
       custom_fields JSONB NOT NULL DEFAULT '[]',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS event_shares (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      owner_user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+      shared_with_user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+      shared_with_email TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT event_shares_event_user_unique UNIQUE (event_id, shared_with_user_id),
+      CONSTRAINT event_shares_not_self CHECK (owner_user_id <> shared_with_user_id)
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_event_shares_shared_with
+      ON event_shares (shared_with_user_id)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_event_shares_event
+      ON event_shares (event_id)
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS event_sections (
