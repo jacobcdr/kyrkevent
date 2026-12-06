@@ -323,6 +323,8 @@ const FRONTEND_URL = process.env.FRONTEND_URL || "";
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve("uploads");
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const RESEND_FROM = process.env.RESEND_FROM || "";
+const RESEND_USAGE_API_KEY = process.env.RESEND_USAGE_API_KEY || RESEND_API_KEY;
+const RESEND_MONTHLY_EMAIL_LIMIT = 3000;
 const RECEIPT_SELLER = process.env.RECEIPT_SELLER || "Lonetec AB";
 const RECEIPT_ISSUER = process.env.RECEIPT_ISSUER || "Lonetec AB";
 const RECEIPT_SELLER_ORG_NUMBER = process.env.RECEIPT_SELLER_ORG_NUMBER || "556907-4189";
@@ -718,6 +720,199 @@ const generateShortProfileId = () => {
 
 const mollie = MOLLIE_API_KEY ? createMollieClient({ apiKey: MOLLIE_API_KEY }) : null;
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
+
+const countEmailRecipients = (payload) => {
+  const to = payload?.to;
+  if (Array.isArray(to)) {
+    const count = to.filter((address) => String(address || "").trim()).length;
+    return count || 1;
+  }
+  return 1;
+};
+
+const recordOutboundEmails = (count) => {
+  const recipients = Math.max(1, Math.round(Number(count) || 0));
+  pool
+    .query("INSERT INTO outbound_emails (recipient_count) VALUES ($1)", [recipients])
+    .catch((error) => {
+      console.error("Failed to record outbound email", error);
+    });
+};
+
+if (resend?.emails && typeof resend.emails.send === "function") {
+  const originalSend = resend.emails.send.bind(resend.emails);
+  resend.emails.send = async (payload, options) => {
+    const result = await originalSend(payload, options);
+    if (!result?.error) {
+      recordOutboundEmails(countEmailRecipients(payload));
+    }
+    return result;
+  };
+}
+
+const stockholmDateParts = (date) => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Stockholm",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const pick = (type) => parts.find((part) => part.type === type)?.value || "";
+  return { year: pick("year"), month: pick("month"), day: pick("day") };
+};
+
+const loadResendMonthlyUsage = async () => {
+  if (!RESEND_USAGE_API_KEY) return null;
+  const headers = {
+    Authorization: `Bearer ${RESEND_USAGE_API_KEY}`,
+    "User-Agent": "kyrkevent-bokning"
+  };
+  const { year, month } = stockholmDateParts(new Date());
+  const startDate = `${year}-${month}-01T00:00:00+01:00`;
+  const endDate = new Date().toISOString();
+  const metricsUrl =
+    "https://api.resend.com/emails/metrics?metrics=sent" +
+    `&start_date=${encodeURIComponent(startDate)}` +
+    `&end_date=${encodeURIComponent(endDate)}` +
+    "&timezone=Europe/Stockholm";
+  const [usageResponse, metricsResponse] = await Promise.all([
+    fetch("https://api.resend.com/usage", { headers }),
+    fetch(metricsUrl, { headers })
+  ]);
+  if (!metricsResponse.ok) {
+    const body = await metricsResponse.json().catch(() => ({}));
+    if (metricsResponse.status === 401 && body?.name === "restricted_api_key") {
+      console.error(
+        "Resend-nyckeln får bara skicka mail. Ändra den till Full access under API Keys på resend.com, eller sätt RESEND_USAGE_API_KEY till en nyckel med Full access."
+      );
+    } else {
+      console.error("Resend metrics request failed", metricsResponse.status, body?.name || "");
+    }
+    return null;
+  }
+  const metrics = await metricsResponse.json().catch(() => null);
+  const sent = Number(metrics?.totals?.sent);
+  if (!Number.isFinite(sent)) return null;
+  let limit = RESEND_MONTHLY_EMAIL_LIMIT;
+  let resetsAt = null;
+  if (usageResponse.ok) {
+    const usage = await usageResponse.json().catch(() => null);
+    const monthlyLimit = Number(usage?.emails?.monthly?.limit);
+    if (Number.isFinite(monthlyLimit) && monthlyLimit > 0) limit = monthlyLimit;
+    resetsAt = usage?.emails?.monthly?.resets_at || null;
+  }
+  return {
+    sentThisMonth: sent,
+    monthlyLimit: limit,
+    resetsAt,
+    source: "resend"
+  };
+};
+
+const CLOUDFLARE_ACCOUNT_ID =
+  process.env.CLOUDFLARE_ACCOUNT_ID || "dec1df5726f555bde1a7a449ba177feb";
+const CLOUDFLARE_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || "";
+const R2_BACKUP_BUCKET = process.env.R2_BACKUP_BUCKET || "kyrkevent";
+const R2_BACKUP_PREFIX = process.env.R2_BACKUP_PREFIX || "postgres-backups/";
+const BACKUP_OK_HOURS = 26;
+const BACKUP_WARN_HOURS = 48;
+
+const emptyBackupStatus = (extra = {}) => ({
+  configured: Boolean(CLOUDFLARE_API_TOKEN),
+  level: "error",
+  bucket: R2_BACKUP_BUCKET,
+  prefix: R2_BACKUP_PREFIX,
+  latest: null,
+  recent: [],
+  count: 0,
+  last7Days: 0,
+  error: "Kunde inte hämta backupstatus från R2.",
+  ...extra
+});
+
+const loadR2BackupStatus = async () => {
+  if (!CLOUDFLARE_API_TOKEN) {
+    return emptyBackupStatus({
+      configured: false,
+      level: "unconfigured",
+      error: null
+    });
+  }
+  const objects = [];
+  let cursor = "";
+  for (let page = 0; page < 40; page += 1) {
+    const params = new URLSearchParams({
+      prefix: R2_BACKUP_PREFIX,
+      per_page: "1000"
+    });
+    if (cursor) params.set("cursor", cursor);
+    const url =
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}` +
+      `/r2/buckets/${encodeURIComponent(R2_BACKUP_BUCKET)}/objects?${params}`;
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
+        "User-Agent": "kyrkevent-bokning"
+      }
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.success) {
+      const code = body?.errors?.[0]?.code;
+      console.error("R2 backup list failed", response.status, code || "");
+      const denied = response.status === 401 || response.status === 403;
+      return emptyBackupStatus({
+        error: denied
+          ? "Cloudflare nekade läsning av R2. API-token behöver läsrättighet för R2."
+          : "Kunde inte hämta backupstatus från R2."
+      });
+    }
+    if (Array.isArray(body.result)) objects.push(...body.result);
+    if (!body.result_info?.is_truncated || !body.result_info?.cursor) break;
+    cursor = body.result_info.cursor;
+  }
+
+  const files = objects
+    .filter((item) => item?.key && !String(item.key).endsWith("/"))
+    .map((item) => {
+      const key = String(item.key);
+      const name = key.startsWith(R2_BACKUP_PREFIX) ? key.slice(R2_BACKUP_PREFIX.length) : key;
+      return {
+        name: name || key,
+        lastModified: item.last_modified || null,
+        size: Number(item.size) || 0
+      };
+    })
+    .sort((a, b) => {
+      const at = a.lastModified ? Date.parse(a.lastModified) : 0;
+      const bt = b.lastModified ? Date.parse(b.lastModified) : 0;
+      return bt - at;
+    });
+
+  const latest = files[0] || null;
+  const latestMs = latest?.lastModified ? Date.parse(latest.lastModified) : NaN;
+  const ageHours = Number.isFinite(latestMs) ? (Date.now() - latestMs) / 36e5 : null;
+  let level = "critical";
+  if (latest && ageHours != null && ageHours <= BACKUP_OK_HOURS) level = "ok";
+  else if (latest && ageHours != null && ageHours <= BACKUP_WARN_HOURS) level = "warning";
+
+  const weekAgo = Date.now() - 7 * 24 * 36e5;
+  const last7Days = files.filter((file) => {
+    const ms = file.lastModified ? Date.parse(file.lastModified) : NaN;
+    return Number.isFinite(ms) && ms >= weekAgo;
+  }).length;
+
+  return {
+    configured: true,
+    level,
+    bucket: R2_BACKUP_BUCKET,
+    prefix: R2_BACKUP_PREFIX,
+    latest,
+    recent: files.slice(0, 5),
+    count: files.length,
+    last7Days,
+    error: null
+  };
+};
 
 const formatSek = (value) => {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -12455,6 +12650,52 @@ app.get("/admin/system-status", requireAdmin, requireSuperAdmin, async (_req, re
         ? Math.round(uploadDirStats.bytes / uploadDirStats.files)
         : 0;
 
+    let emailUsage = null;
+    let backupStatus = emptyBackupStatus({
+      configured: false,
+      level: "unconfigured",
+      error: null
+    });
+    try {
+      const [emailResult, backupResult] = await Promise.all([
+        loadResendMonthlyUsage().catch((error) => {
+          console.error("Failed to load Resend usage", error);
+          return null;
+        }),
+        loadR2BackupStatus()
+      ]);
+      emailUsage = emailResult;
+      backupStatus = backupResult;
+    } catch (error) {
+      console.error("Failed to load external system status", error);
+    }
+    if (!emailUsage) {
+      let emailsSentThisMonth = 0;
+      try {
+        const emailCount = await pool.query(`
+          SELECT COALESCE(SUM(recipient_count), 0)::int AS sent
+          FROM outbound_emails
+          WHERE sent_at >= (
+            date_trunc('month', timezone('Europe/Stockholm', now())) AT TIME ZONE 'Europe/Stockholm'
+          )
+        `);
+        emailsSentThisMonth = Number(emailCount.rows[0]?.sent) || 0;
+      } catch (error) {
+        console.error("Failed to count outbound emails", error);
+      }
+      emailUsage = {
+        sentThisMonth: emailsSentThisMonth,
+        monthlyLimit: RESEND_MONTHLY_EMAIL_LIMIT,
+        resetsAt: null,
+        source: "local"
+      };
+    }
+    const emailMonthLabel = new Intl.DateTimeFormat("sv-SE", {
+      month: "long",
+      year: "numeric",
+      timeZone: "Europe/Stockholm"
+    }).format(new Date());
+
     res.json({
       ok: true,
       status: {
@@ -12493,7 +12734,14 @@ app.get("/admin/system-status", requireAdmin, requireSuperAdmin, async (_req, re
           nodeVersion: process.version,
           environment: process.env.NODE_ENV || "development"
         },
-        generatedAt: new Date().toISOString()
+        generatedAt: new Date().toISOString(),
+        emails: {
+          sentThisMonth: emailUsage.sentThisMonth,
+          monthlyLimit: emailUsage.monthlyLimit,
+          monthLabel: emailMonthLabel,
+          source: emailUsage.source
+        },
+        backups: backupStatus
       }
     });
   } catch (error) {
@@ -16705,6 +16953,18 @@ const ensureBookingsTable = async () => {
     UPDATE admin_user_profiles
     SET subscription_plan = 'bas'
     WHERE subscription_plan IS NULL OR subscription_plan = 'gratis'
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS outbound_emails (
+      id SERIAL PRIMARY KEY,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      recipient_count INTEGER NOT NULL DEFAULT 1 CHECK (recipient_count > 0)
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_outbound_emails_sent_at
+      ON outbound_emails (sent_at)
   `);
 
   if (defaultEventId) {

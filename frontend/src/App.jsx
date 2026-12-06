@@ -9,7 +9,10 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
-  CartesianGrid
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell
 } from "recharts";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -4418,6 +4421,8 @@ const AdminPage = () => {
   const [checkInMailMessage, setCheckInMailMessage] = useState("");
   const [checkInMailError, setCheckInMailError] = useState("");
   const [adminPanelTab, setAdminPanelTab] = useState("start");
+  const [ekonomiSubTab, setEkonomiSubTab] = useState("payments");
+  const [statusSubTab, setStatusSubTab] = useState("visitors");
   const [serviceFeeTierFormRows, setServiceFeeTierFormRows] = useState(() => serviceFeeTiersToFormRows());
   const [serviceFeeTierLines, setServiceFeeTierLines] = useState(() => buildServiceFeeTierLines());
   const [serviceFeeTierLoading, setServiceFeeTierLoading] = useState(false);
@@ -11321,6 +11326,26 @@ const AdminPage = () => {
             {adminPanelTab === "ekonomi" ? (
               <div className="admin-panel admin-panel-ekonomi">
                 <h2>Ekonomi</h2>
+                <nav className="admin-main-tabs admin-ekonomi-subtabs" role="tablist" aria-label="Ekonomi">
+                  {[
+                    { id: "payments", label: "Eventbetalningar" },
+                    { id: "payouts", label: "Utbetalningar" },
+                    { id: "subscriptions", label: "Abonnemang" }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      className={`admin-main-tab ${ekonomiSubTab === tab.id ? "is-active" : ""}`}
+                      aria-selected={ekonomiSubTab === tab.id}
+                      onClick={() => setEkonomiSubTab(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </nav>
+                {ekonomiSubTab === "payments" ? (
+                <>
                 <h3 className="admin-subsection-title">Betalningsstatistik för kunders event</h3>
                 <p className="muted">
                   Samtliga betalda anmälningar i systemet. Filtrera på datum och filtrera diagrammet på organisation och eventnamn.
@@ -11820,7 +11845,11 @@ const AdminPage = () => {
                 })()}
               </>
             ) : null}
-            <h3 className="admin-subsection-title admin-subsection-title-spaced">Delutbetalning event</h3>
+                </>
+                ) : null}
+                {ekonomiSubTab === "payouts" ? (
+                <>
+            <h3 className="admin-subsection-title">Delutbetalning event</h3>
             <p className="muted" style={{ marginBottom: "1rem" }}>
               Registrera delutbetalning endast för pågående event med kvarvarande intäkter. Avslutade event utbetalas i sin helhet
               via vanlig utbetalningsbegäran. Delutbetalningar är avgiftsfria. Varje event kan endast delutbetalas en gång och högst med 70% av eventets totala intäkter.
@@ -12255,7 +12284,11 @@ const AdminPage = () => {
             ) : (
               <p className="muted">Inga utbetalningsbegäran.</p>
             )}
-            <h3 className="admin-subsection-title admin-subsection-title-spaced">Abonnemangsinbetalningar</h3>
+                </>
+                ) : null}
+                {ekonomiSubTab === "subscriptions" ? (
+                <>
+            <h3 className="admin-subsection-title">Abonnemangsinbetalningar</h3>
             <form className="admin-premium-price-form" onSubmit={handleSavePremiumPrice}>
               <label className="field">
                 <span className="field-label">Pris för Premium (kr/år)</span>
@@ -12473,6 +12506,8 @@ const AdminPage = () => {
             ) : (
               <p className="muted">Inga abonnemangsinbetalningar.</p>
             )}
+                </>
+                ) : null}
               </div>
             ) : null}
 
@@ -12497,6 +12532,26 @@ const AdminPage = () => {
                     {systemStatusLoading ? "Uppdaterar…" : "Uppdatera"}
                   </button>
                 </div>
+                <nav className="admin-main-tabs admin-ekonomi-subtabs" role="tablist" aria-label="Övervakning">
+                  {[
+                    { id: "visitors", label: "Besökare" },
+                    { id: "customers", label: "Kunder" },
+                    { id: "system", label: "System" }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      className={`admin-main-tab ${statusSubTab === tab.id ? "is-active" : ""}`}
+                      aria-selected={statusSubTab === tab.id}
+                      onClick={() => setStatusSubTab(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </nav>
+                {statusSubTab === "visitors" ? (
+                <>
                 {visitorStatsError ? <p className="admin-error">{visitorStatsError}</p> : null}
                 <section className="admin-visitor-block">
                   <h3 className="admin-subsection-title">Huvudsidan kyrkevent.se</h3>
@@ -12746,6 +12801,10 @@ const AdminPage = () => {
                     <p className="muted">Laddar klick…</p>
                   ) : null}
                 </section>
+                </>
+                ) : null}
+                {statusSubTab === "customers" ? (
+                <>
                 <section className="admin-visitor-block">
                   <h3 className="admin-subsection-title">Aktiva event</h3>
                   <p className="muted">
@@ -12872,6 +12931,10 @@ const AdminPage = () => {
                     <p className="muted">Inga aktiva event för filtret.</p>
                   ) : null}
                 </section>
+                </>
+                ) : null}
+                {statusSubTab === "system" ? (
+                <>
                 {systemStatusLoading && !systemStatus ? (
                   <p className="muted">Laddar systemstatus…</p>
                 ) : systemStatus ? (
@@ -12879,6 +12942,169 @@ const AdminPage = () => {
                     <p className="muted admin-status-meta">
                       Senast uppdaterad: {formatStatusTimestamp(systemStatus.generatedAt)}
                     </p>
+                    {(() => {
+                      const sent = Number(systemStatus.emails?.sentThisMonth) || 0;
+                      const limit = Number(systemStatus.emails?.monthlyLimit) || 3000;
+                      const remaining = Math.max(0, limit - sent);
+                      const over = Math.max(0, sent - limit);
+                      const slices = [
+                        { key: "sent", name: "Skickade", count: Math.min(sent, limit), color: "#0f766e" },
+                        { key: "left", name: "Kvar", count: remaining, color: "#cbd5e1" },
+                        { key: "over", name: "Över kvoten", count: over, color: "#b45309" }
+                      ].filter((row) => row.count > 0);
+                      const monthLabel = systemStatus.emails?.monthLabel || "den här månaden";
+                      return (
+                        <section className="admin-email-quota">
+                          <h3 className="admin-subsection-title">E-post den här månaden</h3>
+                          <p className="muted">
+                            {systemStatus.emails?.source === "resend"
+                              ? `Hämtat från Resend för ${monthLabel}. Kvoten är ${limit.toLocaleString("sv-SE")} mail per månad.`
+                              : `Resend-kvoten är ${limit.toLocaleString("sv-SE")} mail per månad. Diagrammet visar mail som systemet skickat under ${monthLabel}.`}
+                          </p>
+                          <div className="ticket-donut">
+                            <div className="ticket-donut-chart" aria-hidden="true">
+                              <PieChart width={220} height={220} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
+                                <Pie
+                                  data={slices}
+                                  dataKey="count"
+                                  nameKey="name"
+                                  cx="50%"
+                                  cy="50%"
+                                  innerRadius="68%"
+                                  outerRadius="92%"
+                                  startAngle={90}
+                                  endAngle={-270}
+                                  stroke="#ffffff"
+                                  strokeWidth={3}
+                                  paddingAngle={slices.length > 1 ? 2 : 0}
+                                >
+                                  {slices.map((row) => (
+                                    <Cell key={row.key} fill={row.color} />
+                                  ))}
+                                </Pie>
+                              </PieChart>
+                              <div className="ticket-donut-center">
+                                <strong>{sent.toLocaleString("sv-SE")}</strong>
+                                <span>av {limit.toLocaleString("sv-SE")}</span>
+                              </div>
+                            </div>
+                            <ul className="ticket-donut-legend">
+                              <li className="ticket-donut-legend-item">
+                                <span className="ticket-donut-legend-swatch" style={{ background: "#0f766e" }} />
+                                <span className="ticket-donut-legend-label">Skickade</span>
+                                <span className="ticket-donut-legend-count">{sent.toLocaleString("sv-SE")}</span>
+                              </li>
+                              <li className="ticket-donut-legend-item">
+                                <span className="ticket-donut-legend-swatch" style={{ background: "#cbd5e1" }} />
+                                <span className="ticket-donut-legend-label">Kvar</span>
+                                <span className="ticket-donut-legend-count">{remaining.toLocaleString("sv-SE")}</span>
+                              </li>
+                              {over > 0 ? (
+                                <li className="ticket-donut-legend-item">
+                                  <span className="ticket-donut-legend-swatch" style={{ background: "#b45309" }} />
+                                  <span className="ticket-donut-legend-label">Över kvoten</span>
+                                  <span className="ticket-donut-legend-count">{over.toLocaleString("sv-SE")}</span>
+                                </li>
+                              ) : null}
+                            </ul>
+                          </div>
+                        </section>
+                      );
+                    })()}
+                    <section className="admin-status-backups">
+                      <h3 className="admin-subsection-title">Databasbackup</h3>
+                      <p className="muted">
+                        Filer i Cloudflare R2, bucket {systemStatus.backups?.bucket || "kyrkevent"}, under{" "}
+                        {systemStatus.backups?.prefix || "postgres-backups/"}.
+                      </p>
+                      {!systemStatus.backups?.configured ? (
+                        <p className="muted">
+                          Backupstatus är inte kopplad. Sätt CLOUDFLARE_API_TOKEN i backendens miljö. Token
+                          behöver läsrättighet till R2.
+                        </p>
+                      ) : systemStatus.backups?.level === "error" ? (
+                        <p className="admin-error">
+                          {systemStatus.backups.error || "Kunde inte hämta backupstatus från R2."}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="admin-system-status-grid">
+                            <div className="admin-system-stat-card">
+                              <span className="admin-system-stat-label">Status</span>
+                              <span
+                                className={`admin-system-pill admin-system-pill--${
+                                  systemStatus.backups?.level === "ok"
+                                    ? "ok"
+                                    : systemStatus.backups?.level === "warning"
+                                      ? "warn"
+                                      : "bad"
+                                }`}
+                              >
+                                {systemStatus.backups?.level === "ok"
+                                  ? "Körd"
+                                  : systemStatus.backups?.level === "warning"
+                                    ? "Försenad"
+                                    : "Saknas"}
+                              </span>
+                              <span className="muted">
+                                {systemStatus.backups?.level === "ok"
+                                  ? "En backup har körts det senaste dygnet."
+                                  : systemStatus.backups?.level === "warning"
+                                    ? "Ingen backup de senaste 26 timmarna."
+                                    : "Ingen backup de senaste 48 timmarna."}
+                              </span>
+                            </div>
+                            <div className="admin-system-stat-card">
+                              <span className="admin-system-stat-label">Senaste körning</span>
+                              <strong>
+                                {formatStatusTimestamp(systemStatus.backups?.latest?.lastModified)}
+                              </strong>
+                            </div>
+                            <div className="admin-system-stat-card">
+                              <span className="admin-system-stat-label">Senaste fil</span>
+                              <strong className="admin-status-backup-name">
+                                {systemStatus.backups?.latest?.name || "—"}
+                              </strong>
+                              <span className="muted">
+                                {systemStatus.backups?.latest
+                                  ? formatStorageBytes(systemStatus.backups.latest.size)
+                                  : "Ingen fil i prefixet"}
+                              </span>
+                            </div>
+                            <div className="admin-system-stat-card">
+                              <span className="admin-system-stat-label">Senaste 7 dagarna</span>
+                              <strong>{systemStatus.backups?.last7Days ?? 0}</strong>
+                              <span className="muted">
+                                {systemStatus.backups?.count ?? 0} filer totalt
+                              </span>
+                            </div>
+                          </div>
+                          {Array.isArray(systemStatus.backups?.recent) &&
+                          systemStatus.backups.recent.length > 0 ? (
+                            <div className="table-wrap">
+                              <table className="table">
+                                <thead>
+                                  <tr>
+                                    <th>Fil</th>
+                                    <th>Körd</th>
+                                    <th>Storlek</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {systemStatus.backups.recent.map((file) => (
+                                    <tr key={`${file.name}-${file.lastModified}`}>
+                                      <td>{file.name}</td>
+                                      <td>{formatStatusTimestamp(file.lastModified)}</td>
+                                      <td>{formatStorageBytes(file.size)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </section>
                     <div className="admin-system-disk admin-status-disk-block">
                       <div className="admin-system-disk-header">
                         <span className="admin-system-stat-label">Lagring (total volym)</span>
@@ -13051,6 +13277,10 @@ const AdminPage = () => {
                 ) : (
                   <p className="muted">Kunde inte hämta systemstatus.</p>
                 )}
+                </>
+                ) : null}
+                {statusSubTab === "customers" ? (
+                <>
                 <section className="admin-status-logins">
                   <h3 className="admin-subsection-title">Senaste inloggningar</h3>
                   <p className="muted">Användare sorterade efter när de senast loggade in.</p>
@@ -13092,6 +13322,10 @@ const AdminPage = () => {
                     </div>
                   )}
                 </section>
+                </>
+                ) : null}
+                {statusSubTab === "system" ? (
+                <>
                 <section className="admin-status-testmail">
                   <h3 className="admin-subsection-title">Testmail</h3>
                   <p className="muted">Skicka ett provkvitto för att kontrollera att utskicken fungerar.</p>
@@ -13114,6 +13348,8 @@ const AdminPage = () => {
                     </div>
                   </form>
                 </section>
+                </>
+                ) : null}
               </div>
             ) : null}
 

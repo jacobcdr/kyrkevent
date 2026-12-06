@@ -4296,6 +4296,11 @@ fieldset.field {
   box-shadow: 0 -1px 0 var(--card);
 }
 
+.admin-ekonomi-subtabs {
+  margin: 0.25rem 0 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
 .admin-main-tabs--frontpage .admin-main-tab {
   min-width: auto;
   padding: 0.55rem 0.85rem;
@@ -7503,7 +7508,23 @@ button.admin-booking-void-button:hover {
   color: var(--danger-text, #b71c1c);
 }
 
-.admin-visitor-block {
+.admin-email-quota {
+  margin: 0 0 1.5rem;
+}
+
+.admin-email-quota .ticket-donut-legend-item {
+  grid-template-columns: 0.7rem minmax(0, 1fr) auto;
+  cursor: default;
+}
+
+.admin-status-backups {
+  margin: 0 0 1.5rem;
+}
+
+.admin-status-backup-name {
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
   margin: 0 0 1.5rem;
   padding: 1rem 1.1rem 1.15rem;
   border: 1px solid var(--border);
