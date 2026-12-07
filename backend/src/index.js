@@ -323,6 +323,16 @@ const FRONTEND_URL = process.env.FRONTEND_URL || "";
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve("uploads");
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const RESEND_FROM = process.env.RESEND_FROM || "";
+const TEST_EMAIL_NOTE =
+  "Det här är ett testmail med exempeldata. Inget köp, ingen bokning och ingen utbetalning har gjorts.";
+const applyTestEmailBanner = (message) => ({
+  ...message,
+  subject: `Test: ${message.subject || "Testmail"}`,
+  text: message.text ? `${TEST_EMAIL_NOTE}\n\n${message.text}` : TEST_EMAIL_NOTE,
+  html:
+    `<p style="margin:0 0 16px;padding:10px 12px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;font-family:Arial,sans-serif;color:#9a3412;">${TEST_EMAIL_NOTE}</p>` +
+    (message.html || "")
+});
 const RESEND_USAGE_API_KEY = process.env.RESEND_USAGE_API_KEY || RESEND_API_KEY;
 const RESEND_MONTHLY_EMAIL_LIMIT = 3000;
 const RECEIPT_SELLER = process.env.RECEIPT_SELLER || "Lonetec AB";
@@ -814,35 +824,71 @@ const CLOUDFLARE_ACCOUNT_ID =
 const CLOUDFLARE_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || "";
 const R2_BACKUP_BUCKET = process.env.R2_BACKUP_BUCKET || "kyrkevent";
 const R2_BACKUP_PREFIX = process.env.R2_BACKUP_PREFIX || "postgres-backups/";
+const R2_UPLOADS_PREFIX = process.env.R2_UPLOADS_PREFIX || "uploads/";
 const BACKUP_OK_HOURS = 26;
 const BACKUP_WARN_HOURS = 48;
 
-const emptyBackupStatus = (extra = {}) => ({
-  configured: Boolean(CLOUDFLARE_API_TOKEN),
+const emptyBackupTarget = (prefix, extra = {}) => ({
   level: "error",
-  bucket: R2_BACKUP_BUCKET,
-  prefix: R2_BACKUP_PREFIX,
+  prefix,
   latest: null,
   recent: [],
   count: 0,
+  totalBytes: 0,
   last7Days: 0,
+  truncated: false,
   error: "Kunde inte hämta backupstatus från R2.",
   ...extra
 });
 
-const loadR2BackupStatus = async () => {
-  if (!CLOUDFLARE_API_TOKEN) {
-    return emptyBackupStatus({
-      configured: false,
-      level: "unconfigured",
-      error: null
+const summarizeR2Objects = (objects, prefix, recentLimit) => {
+  const files = objects
+    .filter((item) => item?.key && !String(item.key).endsWith("/"))
+    .map((item) => {
+      const key = String(item.key);
+      const name = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      return {
+        name: name || key,
+        lastModified: item.last_modified || null,
+        size: Number(item.size) || 0
+      };
+    })
+    .sort((a, b) => {
+      const at = a.lastModified ? Date.parse(a.lastModified) : 0;
+      const bt = b.lastModified ? Date.parse(b.lastModified) : 0;
+      return bt - at;
     });
-  }
+  const latest = files[0] || null;
+  const latestMs = latest?.lastModified ? Date.parse(latest.lastModified) : NaN;
+  const ageHours = Number.isFinite(latestMs) ? (Date.now() - latestMs) / 36e5 : null;
+  let level = "critical";
+  if (latest && ageHours != null && ageHours <= BACKUP_OK_HOURS) level = "ok";
+  else if (latest && ageHours != null && ageHours <= BACKUP_WARN_HOURS) level = "warning";
+  const weekAgo = Date.now() - 7 * 24 * 36e5;
+  const last7Days = files.filter((file) => {
+    const ms = file.lastModified ? Date.parse(file.lastModified) : NaN;
+    return Number.isFinite(ms) && ms >= weekAgo;
+  }).length;
+  const totalBytes = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+  return {
+    level,
+    prefix,
+    latest,
+    recent: files.slice(0, recentLimit),
+    count: files.length,
+    totalBytes,
+    last7Days,
+    error: null
+  };
+};
+
+const listR2Prefix = async (prefix, recentLimit) => {
   const objects = [];
   let cursor = "";
+  let truncated = false;
   for (let page = 0; page < 40; page += 1) {
     const params = new URLSearchParams({
-      prefix: R2_BACKUP_PREFIX,
+      prefix,
       per_page: "1000"
     });
     if (cursor) params.set("cursor", cursor);
@@ -858,59 +904,43 @@ const loadR2BackupStatus = async () => {
     const body = await response.json().catch(() => null);
     if (!response.ok || !body?.success) {
       const code = body?.errors?.[0]?.code;
-      console.error("R2 backup list failed", response.status, code || "");
+      console.error("R2 backup list failed", prefix, response.status, code || "");
       const denied = response.status === 401 || response.status === 403;
-      return emptyBackupStatus({
+      return emptyBackupTarget(prefix, {
         error: denied
           ? "Cloudflare nekade läsning av R2. API-token behöver läsrättighet för R2."
           : "Kunde inte hämta backupstatus från R2."
       });
     }
     if (Array.isArray(body.result)) objects.push(...body.result);
-    if (!body.result_info?.is_truncated || !body.result_info?.cursor) break;
+    if (!body.result_info?.is_truncated || !body.result_info?.cursor) {
+      truncated = false;
+      break;
+    }
+    truncated = true;
     cursor = body.result_info.cursor;
   }
+  return { ...summarizeR2Objects(objects, prefix, recentLimit), truncated };
+};
 
-  const files = objects
-    .filter((item) => item?.key && !String(item.key).endsWith("/"))
-    .map((item) => {
-      const key = String(item.key);
-      const name = key.startsWith(R2_BACKUP_PREFIX) ? key.slice(R2_BACKUP_PREFIX.length) : key;
-      return {
-        name: name || key,
-        lastModified: item.last_modified || null,
-        size: Number(item.size) || 0
-      };
-    })
-    .sort((a, b) => {
-      const at = a.lastModified ? Date.parse(a.lastModified) : 0;
-      const bt = b.lastModified ? Date.parse(b.lastModified) : 0;
-      return bt - at;
-    });
-
-  const latest = files[0] || null;
-  const latestMs = latest?.lastModified ? Date.parse(latest.lastModified) : NaN;
-  const ageHours = Number.isFinite(latestMs) ? (Date.now() - latestMs) / 36e5 : null;
-  let level = "critical";
-  if (latest && ageHours != null && ageHours <= BACKUP_OK_HOURS) level = "ok";
-  else if (latest && ageHours != null && ageHours <= BACKUP_WARN_HOURS) level = "warning";
-
-  const weekAgo = Date.now() - 7 * 24 * 36e5;
-  const last7Days = files.filter((file) => {
-    const ms = file.lastModified ? Date.parse(file.lastModified) : NaN;
-    return Number.isFinite(ms) && ms >= weekAgo;
-  }).length;
-
+const loadR2BackupStatus = async () => {
+  if (!CLOUDFLARE_API_TOKEN) {
+    return {
+      configured: false,
+      bucket: R2_BACKUP_BUCKET,
+      database: emptyBackupTarget(R2_BACKUP_PREFIX, { level: "unconfigured", error: null }),
+      uploads: emptyBackupTarget(R2_UPLOADS_PREFIX, { level: "unconfigured", error: null })
+    };
+  }
+  const [database, uploads] = await Promise.all([
+    listR2Prefix(R2_BACKUP_PREFIX, 8),
+    listR2Prefix(R2_UPLOADS_PREFIX, 20)
+  ]);
   return {
     configured: true,
-    level,
     bucket: R2_BACKUP_BUCKET,
-    prefix: R2_BACKUP_PREFIX,
-    latest,
-    recent: files.slice(0, 5),
-    count: files.length,
-    last7Days,
-    error: null
+    database,
+    uploads
   };
 };
 
@@ -1280,7 +1310,8 @@ async function sendSubscriptionPurchaseReceiptEmail({
   quantity,
   amountSek,
   orderNumber,
-  createdDate
+  createdDate,
+  exampleOnly = false
 }) {
   if (!resend || !RESEND_FROM || !profile?.email) {
     return;
@@ -1299,9 +1330,9 @@ async function sendSubscriptionPurchaseReceiptEmail({
     return;
   }
   const pdfBuffer = await createSubscriptionPurchaseReceiptPdfBuffer(pdfData);
-  const subject = isBas ? "Kvitto – köp av Bas-eventkrediter" : "Kvitto – Premium-abonnemang";
+  let subject = isBas ? "Kvitto – köp av Bas-eventkrediter" : "Kvitto – Premium-abonnemang";
   const filename = isBas ? `kvitto-bas-${orderNumber}.pdf` : `kvitto-premium-${orderNumber}.pdf`;
-  const text = [
+  let text = [
     `Hej ${fullName || ""}!`,
     "",
     isBas ? "Tack för ditt köp av Bas-eventkrediter." : "Tack för ditt köp av Premium-abonnemang.",
@@ -1311,7 +1342,7 @@ async function sendSubscriptionPurchaseReceiptEmail({
     "Vänliga hälsningar,",
     RECEIPT_SELLER
   ].join("\n");
-  const html = `
+  let html = `
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${fullName || ""}!</p>
       <p>Tack för ditt köp av <strong>${productLabel}</strong>.</p>
@@ -1319,7 +1350,13 @@ async function sendSubscriptionPurchaseReceiptEmail({
       <p style="margin-top:16px;">Vänliga hälsningar,<br/>${RECEIPT_SELLER}</p>
     </div>
   `;
-  await resend.emails.send({
+  if (exampleOnly) {
+    const banner = applyTestEmailBanner({ subject, text, html });
+    subject = banner.subject;
+    text = banner.text;
+    html = banner.html;
+  }
+  const sent = await resend.emails.send({
     from: RESEND_FROM,
     to: profile.email,
     subject,
@@ -1333,6 +1370,10 @@ async function sendSubscriptionPurchaseReceiptEmail({
       }
     ]
   });
+  if (sent?.error) {
+    return { ok: false, error: "Kunde inte skicka kvitto." };
+  }
+  return { ok: true };
 }
 
 const formatOrderNumber = (date) =>
@@ -2503,7 +2544,9 @@ const sendReceiptEmail = async (payload) => {
       if (!sellerAddress && sellerInfo.address) sellerAddress = sellerInfo.address;
     }
 
-    let confirmationChoices = [];
+    let confirmationChoices = Array.isArray(payload.confirmationChoices)
+      ? payload.confirmationChoices.map((line) => String(line || "").trim()).filter(Boolean)
+      : [];
     if (payload.eventId && payload.customFields != null) {
       try {
         let storedFields = payload.customFields;
@@ -2542,7 +2585,9 @@ const sendReceiptEmail = async (payload) => {
       });
     }
 
-    const calendarData = await getEventCalendarData(payload.eventId);
+    const calendarData = payload.exampleCalendar?.startDate
+      ? payload.exampleCalendar
+      : await getEventCalendarData(payload.eventId);
     if (calendarData) {
       const descriptionParts = [
         payload.priceName ? `Biljett: ${payload.priceName}` : null,
@@ -2595,7 +2640,14 @@ const sendReceiptEmail = async (payload) => {
     message.text += `\n\n${footerLine}\n${footerClickUrl}`;
     message.html += `<p style="margin-top:28px;font-size:12px;line-height:1.5;color:#9ca3af;">Använd <a href="${footerClickUrl}" style="color:#9ca3af;text-decoration:underline;">kyrkevent.se</a> för att skapa anmälningar till dina evenemang.</p>`;
 
-    await resend.emails.send({
+    if (payload.exampleOnly === true) {
+      const banner = applyTestEmailBanner(message);
+      message.subject = banner.subject;
+      message.text = banner.text;
+      message.html = banner.html;
+    }
+
+    const sent = await resend.emails.send({
       from: RESEND_FROM,
       to: payload.email,
       subject: message.subject,
@@ -2603,7 +2655,11 @@ const sendReceiptEmail = async (payload) => {
       html: message.html,
       ...(attachments.length > 0 ? { attachments } : {})
     });
-    if (payload.eventId) {
+    if (payload.exampleOnly === true && sent?.error) {
+      console.error("Failed to send receipt email", sent.error?.name || "");
+      return { ok: false, error: "Kunde inte skicka testmail." };
+    }
+    if (payload.eventId && payload.exampleOnly !== true) {
       await logEventActivity(payload.eventId, "email_sent", {
         orderNumber: resolvedOrderNumber,
         payload: {
@@ -11258,26 +11314,300 @@ app.put("/admin/events/:id", requireAdmin, async (req, res) => {
   }
 });
 
+const deliverAdminTestEmail = async (to, message) => {
+  const banner = applyTestEmailBanner(message);
+  const sent = await resend.emails.send({
+    from: RESEND_FROM,
+    to,
+    subject: banner.subject,
+    text: banner.text,
+    html: banner.html,
+    ...(Array.isArray(message.attachments) && message.attachments.length
+      ? { attachments: message.attachments }
+      : {})
+  });
+  if (sent?.error) {
+    console.error("Test email failed", sent.error?.name || "");
+    return { ok: false, error: "Kunde inte skicka testmail." };
+  }
+  return { ok: true };
+};
+
+const exampleReceiptPayload = (email, paid) => ({
+  exampleOnly: true,
+  name: "Anna Exempel",
+  email,
+  eventName: "Exempelkonferensen",
+  sellerName: "Exempel Församling",
+  sellerOrgNumber: "802000-0000",
+  sellerAddress: "Exempelgatan 1, 111 22 Stockholm",
+  eventConfirmationNote: "Välkommen! Ta med den här bekräftelsen till entrén.",
+  confirmationChoices: ["Lunch: Vegetarisk", "Boende: Nej"],
+  orderNumber: paid ? "TEST202606120001" : "TEST202606120002",
+  createdAt: new Date("2026-06-01T10:15:00+02:00"),
+  exampleCalendar: {
+    eventName: "Exempelkonferensen",
+    startDate: "2026-06-12",
+    endDate: "2026-06-14",
+    location: "Exempelgatan 1, Stockholm",
+    placeDescription: "Stora salen"
+  },
+  ...(paid
+    ? {
+        priceName: "Heldag",
+        priceAmount: 399,
+        discountedAmount: 299,
+        discountPercent: 25,
+        serviceFee: 15
+      }
+    : {})
+});
+
+const exampleSubscriptionProfile = (email) => ({
+  email,
+  first_name: "Anna",
+  last_name: "Exempel",
+  organization: "Exempel Församling",
+  org_number: "802000-0000"
+});
+
+const buildPayoutStatusExample = ({ finalPayout }) => {
+  const amount = finalPayout ? 8400 : 12500;
+  const priorPartial = 4100;
+  const lines = [
+    "Hej Anna Exempel,",
+    "",
+    finalPayout
+      ? "Din slututbetalning har nu markerats som utbetald av administratör. Eventet är därmed fullt utbetalt."
+      : "Din begäran om utbetalning har nu markerats som utbetald av administratör.",
+    finalPayout ? `Tidigare delutbetalning: ${priorPartial.toFixed(2)} SEK` : null,
+    `${finalPayout ? "Slututbetalning" : "Belopp"}: ${amount.toFixed(2)} SEK`,
+    finalPayout ? `Totalt utbetalt: ${(priorPartial + amount).toFixed(2)} SEK` : null,
+    "Gäller följande event: Exempelkonferensen",
+    "",
+    "Utbetalning är på väg och kvitton finns att ladda ner under menyn Utbetalningar i Kyrkevent.",
+    "",
+    "Vänliga hälsningar,",
+    "Kyrkevent.se"
+  ].filter(Boolean);
+  const body = lines.join("\n");
+  return {
+    subject: "Bekräftelse – utbetalning på väg",
+    text: body,
+    html: body.replace(/\n/g, "<br>")
+  };
+};
+
 app.post("/admin/email-test", adminEmailLimiter, requireAdmin, async (req, res) => {
   if (!resend || !RESEND_FROM) {
-    res.status(500).json({ ok: false, error: "Email not configured" });
+    res.status(500).json({ ok: false, error: "E-post är inte konfigurerat." });
     return;
   }
-  const { email } = req.body || {};
-  if (!email) {
-    res.status(400).json({ ok: false, error: "Missing email" });
+  const email = String(req.body?.email || "").trim();
+  const type = String(req.body?.type || "booking_receipt").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) {
+    res.status(400).json({ ok: false, error: "Ange en giltig e-postadress." });
     return;
   }
-  await sendReceiptEmail({
-    name: "Testkund",
-    email,
-    priceName: "Testbiljett",
-    priceAmount: 399,
-    discountedAmount: 299,
-    discountPercent: 25,
-    createdAt: new Date()
-  });
-  res.json({ ok: true });
+  const origin = String(primaryFrontendUrl || "https://www.kyrkevent.se").replace(/\/+$/, "");
+  try {
+    let result = { ok: false, error: "Okänd mailtyp." };
+    if (type === "booking_receipt") {
+      result = await sendReceiptEmail(exampleReceiptPayload(email, true));
+    } else if (type === "booking_free") {
+      result = await sendReceiptEmail(exampleReceiptPayload(email, false));
+    } else if (type === "subscription_bas") {
+      result = await sendSubscriptionPurchaseReceiptEmail({
+        profile: exampleSubscriptionProfile(email),
+        purchaseType: "bas",
+        quantity: 2,
+        orderNumber: "TEST-BAS-202606120001",
+        createdDate: new Date("2026-06-01T10:15:00+02:00"),
+        exampleOnly: true
+      });
+    } else if (type === "subscription_premium") {
+      result = await sendSubscriptionPurchaseReceiptEmail({
+        profile: exampleSubscriptionProfile(email),
+        purchaseType: "premium",
+        amountSek: getPremiumPriceYear(),
+        orderNumber: "TEST-PREMIUM-202606120001",
+        createdDate: new Date("2026-06-01T10:15:00+02:00"),
+        exampleOnly: true
+      });
+    } else if (type === "verify_account") {
+      const verifyUrl = `${origin}/verify-email?token=test-exempel-ingen-giltig-lank`;
+      result = await deliverAdminTestEmail(email, {
+        subject: "Aktivera ditt konto – Kyrkevent",
+        text: `Hej!\n\nDu har skapat ett konto. Öppna länken för att aktivera kontot:\n${verifyUrl}\n\nLänken gäller i 24 timmar.`,
+        html: `
+          <p>Hej!</p>
+          <p>Du har skapat ett konto. Klicka på knappen nedan för att aktivera kontot och logga in.</p>
+          <p><a href="${verifyUrl}" style="display:inline-block;padding:12px 24px;background:#c95a1a;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Aktivera konto</a></p>
+          <p>Om knappen inte fungerar, kopiera denna länk till webbläsaren:</p>
+          <p><a href="${verifyUrl}">${verifyUrl}</a></p>
+          <p>Länken gäller i 24 timmar.</p>
+        `
+      });
+    } else if (type === "password_reset") {
+      const resetUrl = `${origin}/reset-password?token=test-exempel-ingen-giltig-lank`;
+      result = await deliverAdminTestEmail(email, {
+        subject: "Återställ lösenord – Kyrkevent",
+        text: `Hej!\n\nDu har begärt att återställa lösenordet för användaren anna.exempel.\n${resetUrl}\n\nLänken är giltig i 1 timme.`,
+        html: `
+          <p>Hej!</p>
+          <p>Du (eller någon annan) har begärt att återställa lösenordet för användaren <strong>anna.exempel</strong>.</p>
+          <p>Klicka på knappen nedan för att välja ett nytt lösenord.</p>
+          <p><a href="${resetUrl}" style="display:inline-block;padding:12px 24px;background:#c95a1a;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Återställ lösenord</a></p>
+          <p>Om knappen inte fungerar, kopiera denna länk till webbläsaren:</p>
+          <p><a href="${resetUrl}">${resetUrl}</a></p>
+          <p>Länken är giltig i 1 timme.</p>
+        `
+      });
+    } else if (type === "login_code") {
+      result = await deliverAdminTestEmail(email, {
+        subject: "Inloggningskod – Kyrkevent",
+        text: "Hej!\n\nNågon försöker logga in på kontot anna.exempel från en ny enhet.\n\nDin kod är: 482916\n\nKoden gäller i 10 minuter. Om det inte var du kan du ignorera mailet.",
+        html: `
+          <p>Hej!</p>
+          <p>Någon försöker logga in på kontot <strong>anna.exempel</strong> från en ny enhet.</p>
+          <p>Din kod är:</p>
+          <p style="font-size:28px;letter-spacing:0.18em;font-weight:700;">482916</p>
+          <p>Koden gäller i 10 minuter. Om det inte var du kan du ignorera mailet.</p>
+        `
+      });
+    } else if (type === "demo_request") {
+      const text = [
+        "Någon vill ha en live-demo om hur systemet fungerar för att komma igång.",
+        "",
+        "Namn: Anna Exempel",
+        "E-post: anna.exempel@example.com",
+        "Telefon: 070-000 00 00",
+        "Organisation eller annan information: Exempel Församling"
+      ].join("\n");
+      result = await deliverAdminTestEmail(email, {
+        subject: "Önskemål om live-demo – Kyrkevent",
+        text,
+        html: `
+          <p>Någon vill ha en live-demo om hur systemet fungerar för att komma igång.</p>
+          <p><strong>Namn:</strong> Anna Exempel<br/>
+          <strong>E-post:</strong> anna.exempel@example.com<br/>
+          <strong>Telefon:</strong> 070-000 00 00<br/>
+          <strong>Organisation eller annan information:</strong> Exempel Församling</p>
+        `
+      });
+    } else if (type === "payout_request") {
+      const text = [
+        "En användare har begärt utbetalning av intäkter. Efter att vi har godkänt utbetalningen så genomförs överföringen. Det tar normalt upp till 10 dagar.",
+        "",
+        "Profil:",
+        "  Namn: Anna Exempel",
+        "  Organisation: Exempel Församling",
+        "  Org.nr: 802000-0000",
+        "  E-post: anna.exempel@example.com",
+        "  Telefon: 070-000 00 00",
+        "  BG-nummer: 000-0000",
+        "  Adress: Exempelgatan 1, 111 22 Stockholm",
+        "",
+        "Intäkter per event:",
+        "  Exempelkonferensen: 12500.00 SEK (40 betalda anmälningar)",
+        "",
+        "Summa intäkter: 12500.00 SEK",
+        "  Utbetalningsavgift exkl. moms: 80.00 SEK",
+        "  Moms på utbetalningsavgift (25%): 20.00 SEK",
+        "  Utbetalningsavgift inkl. moms: 100.00 SEK",
+        "Utbetalning (netto): 12400.00 SEK"
+      ].join("\n");
+      result = await deliverAdminTestEmail(email, {
+        subject: "Begäran om utbetalning – Kyrkevent.se",
+        text,
+        html: text.replace(/\n/g, "<br>")
+      });
+    } else if (type === "payout_paid") {
+      result = await deliverAdminTestEmail(email, buildPayoutStatusExample({ finalPayout: false }));
+    } else if (type === "payout_final") {
+      result = await deliverAdminTestEmail(email, buildPayoutStatusExample({ finalPayout: true }));
+    } else if (type === "payout_partial") {
+      const lines = [
+        "Hej Anna Exempel,",
+        "",
+        'En delutbetalning på 3500.00 SEK har registrerats för eventet "Exempelkonferensen".',
+        "Bruttobelopp: 3600.00 SEK",
+        "Avgift: 100.00 SEK",
+        "Kvar att utbetala: 8900.00 SEK",
+        "",
+        "Logga in på Kyrkevent och gå till Utbetalning för att ladda ner delutbetalningskvitto.",
+        "",
+        "Med vänlig hälsning,",
+        "Lonetec AB / Kyrkevent"
+      ];
+      result = await deliverAdminTestEmail(email, {
+        subject: "Delutbetalning registrerad – Exempelkonferensen",
+        text: lines.join("\n"),
+        html: lines.join("<br>")
+      });
+    } else if (type === "unread_message") {
+      const logoContent = readMessageEmailLogo();
+      const message = buildUnreadMessageEmail(
+        `${origin}/admin?view=login`,
+        logoContent ? `cid:${MESSAGE_EMAIL_LOGO_CID}` : MESSAGE_EMAIL_LOGO_URL
+      );
+      result = await deliverAdminTestEmail(email, {
+        ...message,
+        attachments: logoContent
+          ? [
+              {
+                filename: "kyrkevent2.png",
+                content: logoContent,
+                contentType: "image/png",
+                contentId: MESSAGE_EMAIL_LOGO_CID
+              }
+            ]
+          : undefined
+      });
+    } else if (type === "check_in") {
+      const link = `${origin}/check-in/exempel-ingen-giltig-lank`;
+      const text = [
+        "Hej!",
+        "",
+        "Du kan checka in deltagare på Exempelkonferensen.",
+        "",
+        `Länk: ${link}`,
+        "Pinkod: 000000",
+        "",
+        "Öppna länken och fyll i pinkoden. Därefter kan du skanna QR-koder i dörren.",
+        "Länken ger bara incheckning för det här eventet.",
+        "Länken fungerar från två dagar före eventet och till och med eventets sista dag. Dagen efter fungerar den inte.",
+        "",
+        "Vänliga hälsningar,",
+        "Kyrkevent.se"
+      ].join("\n");
+      result = await deliverAdminTestEmail(email, {
+        subject: "Incheckning – Exempelkonferensen",
+        text,
+        html: `
+          <p>Hej!</p>
+          <p>Du kan checka in deltagare på <strong>Exempelkonferensen</strong>.</p>
+          <p><strong>Länk:</strong> <a href="${escapeHtml(link)}">${escapeHtml(link)}</a><br/>
+          <strong>Pinkod:</strong> <span style="font-size:24px;letter-spacing:0.18em;font-weight:700;">000000</span></p>
+          <p>Öppna länken och fyll i pinkoden. Därefter kan du skanna QR-koder i dörren.</p>
+          <p>Länken ger bara incheckning för det här eventet.</p>
+          <p>Länken fungerar från två dagar före eventet och till och med eventets sista dag. Dagen efter fungerar den inte.</p>
+          <p>Vänliga hälsningar,<br/>Kyrkevent.se</p>
+        `
+      });
+    } else {
+      res.status(400).json({ ok: false, error: "Okänd mailtyp." });
+      return;
+    }
+    if (!result?.ok) {
+      res.status(500).json({ ok: false, error: result?.error || "Kunde inte skicka testmail." });
+      return;
+    }
+    res.json({ ok: true, type });
+  } catch (error) {
+    console.error("POST /admin/email-test error:", error);
+    res.status(500).json({ ok: false, error: "Kunde inte skicka testmail." });
+  }
 });
 
 app.post("/admin/program", requireAdmin, async (req, res) => {
@@ -12651,11 +12981,12 @@ app.get("/admin/system-status", requireAdmin, requireSuperAdmin, async (_req, re
         : 0;
 
     let emailUsage = null;
-    let backupStatus = emptyBackupStatus({
+    let backupStatus = {
       configured: false,
-      level: "unconfigured",
-      error: null
-    });
+      bucket: R2_BACKUP_BUCKET,
+      database: emptyBackupTarget(R2_BACKUP_PREFIX, { level: "unconfigured", error: null }),
+      uploads: emptyBackupTarget(R2_UPLOADS_PREFIX, { level: "unconfigured", error: null })
+    };
     try {
       const [emailResult, backupResult] = await Promise.all([
         loadResendMonthlyUsage().catch((error) => {

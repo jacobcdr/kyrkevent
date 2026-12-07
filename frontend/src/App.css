@@ -7521,6 +7521,10 @@ button.admin-booking-void-button:hover {
   margin: 0 0 1.5rem;
 }
 
+.admin-status-backup-block + .admin-status-backup-block {
+  margin-top: 1.25rem;
+}
+
 .admin-status-backup-name {
   font-size: 0.95rem;
   overflow-wrap: anywhere;
@@ -7599,7 +7603,31 @@ button.admin-booking-void-button:hover {
 .admin-status-testmail {
   margin-top: 1.75rem;
   padding-top: 0.25rem;
-  max-width: 28rem;
+  max-width: 40rem;
+}
+
+.admin-testmail-types {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: none;
+}
+
+.admin-testmail-types legend {
+  margin-bottom: 0.35rem;
+}
+
+.admin-testmail-type {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.admin-testmail-type input {
+  margin-top: 0.2rem;
 }
 
 .admin-status-testmail .admin-subsection-title {

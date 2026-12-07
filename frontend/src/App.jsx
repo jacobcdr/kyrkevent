@@ -370,6 +370,23 @@ function homeCountryLabel(code) {
 }
 
 const VISITOR_EVENT_PAGE_SIZE = 8;
+const TEST_EMAIL_OPTIONS = [
+  { id: "booking_receipt", label: "Bokningsbekräftelse och kvitto" },
+  { id: "booking_free", label: "Bokningsbekräftelse (gratis anmälan)" },
+  { id: "subscription_bas", label: "Kvitto för Bas-eventkrediter" },
+  { id: "subscription_premium", label: "Kvitto för Premium-abonnemang" },
+  { id: "verify_account", label: "Aktivera konto" },
+  { id: "password_reset", label: "Återställ lösenord" },
+  { id: "login_code", label: "Inloggningskod" },
+  { id: "demo_request", label: "Önskemål om live-demo" },
+  { id: "payout_request", label: "Begäran om utbetalning" },
+  { id: "payout_paid", label: "Bekräftelse – utbetalning på väg" },
+  { id: "payout_final", label: "Bekräftelse – slututbetalning" },
+  { id: "payout_partial", label: "Delutbetalning registrerad" },
+  { id: "unread_message", label: "Nytt meddelande" },
+  { id: "check_in", label: "Incheckningslänk" }
+];
+
 const HOME_VISITOR_PRESETS = [
   { id: "1d", label: "Idag", days: 1 },
   { id: "2d", label: "2 dagar", days: 2 },
@@ -377,6 +394,82 @@ const HOME_VISITOR_PRESETS = [
   { id: "30d", label: "Senaste 30 dagarna", days: 30 },
   { id: "90d", label: "Senaste 90 dagarna", days: 90 }
 ];
+
+function AdminBackupPanel({ title, status }) {
+  const level = status?.level;
+  const pill =
+    level === "ok" ? "ok" : level === "warning" ? "warn" : "bad";
+  const pillLabel = level === "ok" ? "Körd" : level === "warning" ? "Försenad" : "Saknas";
+  const note =
+    level === "ok"
+      ? "En fil har uppdaterats det senaste dygnet."
+      : level === "warning"
+        ? "Ingen fil de senaste 26 timmarna."
+        : "Ingen fil de senaste 48 timmarna.";
+  return (
+    <div className="admin-status-backup-block">
+      <h4 className="admin-subsection-title">{title}</h4>
+      <p className="muted">Prefix {status?.prefix || "—"}</p>
+      {level === "error" ? (
+        <p className="admin-error">{status?.error || "Kunde inte hämta backupstatus från R2."}</p>
+      ) : (
+        <>
+          <div className="admin-system-status-grid">
+            <div className="admin-system-stat-card">
+              <span className="admin-system-stat-label">Status</span>
+              <span className={`admin-system-pill admin-system-pill--${pill}`}>{pillLabel}</span>
+              <span className="muted">{note}</span>
+            </div>
+            <div className="admin-system-stat-card">
+              <span className="admin-system-stat-label">Senaste fil</span>
+              <strong>{formatStatusTimestamp(status?.latest?.lastModified)}</strong>
+              <span className="muted admin-status-backup-name">{status?.latest?.name || "Ingen fil"}</span>
+            </div>
+            <div className="admin-system-stat-card">
+              <span className="admin-system-stat-label">Storlek</span>
+              <strong>{formatStorageBytes(status?.totalBytes || 0)}</strong>
+              <span className="muted">{status?.count ?? 0} filer totalt</span>
+            </div>
+            <div className="admin-system-stat-card">
+              <span className="admin-system-stat-label">Senaste 7 dagarna</span>
+              <strong>{status?.last7Days ?? 0}</strong>
+              <span className="muted">filer som ändrats</span>
+            </div>
+          </div>
+          {Array.isArray(status?.recent) && status.recent.length > 0 ? (
+            <>
+              <p className="muted">
+                {status.count > status.recent.length
+                  ? `Visar de ${status.recent.length} senaste av ${status.count} filer.`
+                  : `${status.recent.length} filer.`}
+              </p>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Fil</th>
+                      <th>Senast ändrad</th>
+                      <th>Storlek</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {status.recent.map((file) => (
+                      <tr key={`${file.name}-${file.lastModified}`}>
+                        <td className="admin-status-backup-name">{file.name}</td>
+                        <td>{formatStatusTimestamp(file.lastModified)}</td>
+                        <td>{formatStorageBytes(file.size)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
 
 function formatStatusTimestamp(iso) {
   if (!iso) return "—";
@@ -4374,6 +4467,9 @@ const AdminPage = () => {
   });
   const [discountEditingId, setDiscountEditingId] = useState(null);
   const [testEmail, setTestEmail] = useState("");
+  const [testEmailType, setTestEmailType] = useState("booking_receipt");
+  const [testEmailNotice, setTestEmailNotice] = useState("");
+  const [testEmailError, setTestEmailError] = useState("");
   const [bookingsPage, setBookingsPage] = useState(1);
   const [bookingsSearchQuery, setBookingsSearchQuery] = useState("");
   const [choiceColumnFilters, setChoiceColumnFilters] = useState({});
@@ -7269,14 +7365,16 @@ const AdminPage = () => {
   const handleTestEmail = (event) => {
     event.preventDefault();
     if (!token) {
-      setError("Logga in för att skicka testmail.");
+      setTestEmailError("Logga in för att skicka testmail.");
       return;
     }
     if (!testEmail) {
-      setError("Ange en e-postadress.");
+      setTestEmailNotice("");
+      setTestEmailError("Ange en e-postadress.");
       return;
     }
-    setError("");
+    setTestEmailError("");
+    setTestEmailNotice("");
     setLoading(true);
     const sendTest = async () => {
       const response = await fetch(`${API_BASE}/admin/email-test`, {
@@ -7285,15 +7383,22 @@ const AdminPage = () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ email: testEmail })
+        body: JSON.stringify({ email: testEmail, type: testEmailType })
       });
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error("Email test failed");
+        throw new Error(data.error || "Email test failed");
       }
-      setTestEmail("");
+      const label =
+        TEST_EMAIL_OPTIONS.find((option) => option.id === testEmailType)?.label || "Testmail";
+      setTestEmailNotice(`${label} skickades till ${testEmail}.`);
     };
     sendTest()
-      .catch(() => setError("Kunde inte skicka testmail."))
+      .catch((err) =>
+        setTestEmailError(
+          err?.message && err.message !== "Email test failed" ? err.message : "Kunde inte skicka testmail."
+        )
+      )
       .finally(() => setLoading(false));
   };
 
@@ -13012,96 +13117,19 @@ const AdminPage = () => {
                       );
                     })()}
                     <section className="admin-status-backups">
-                      <h3 className="admin-subsection-title">Databasbackup</h3>
+                      <h3 className="admin-subsection-title">Backup</h3>
                       <p className="muted">
-                        Filer i Cloudflare R2, bucket {systemStatus.backups?.bucket || "kyrkevent"}, under{" "}
-                        {systemStatus.backups?.prefix || "postgres-backups/"}.
+                        Filer i Cloudflare R2, bucket {systemStatus.backups?.bucket || "kyrkevent"}.
                       </p>
                       {!systemStatus.backups?.configured ? (
                         <p className="muted">
                           Backupstatus är inte kopplad. Sätt CLOUDFLARE_API_TOKEN i backendens miljö. Token
                           behöver läsrättighet till R2.
                         </p>
-                      ) : systemStatus.backups?.level === "error" ? (
-                        <p className="admin-error">
-                          {systemStatus.backups.error || "Kunde inte hämta backupstatus från R2."}
-                        </p>
                       ) : (
                         <>
-                          <div className="admin-system-status-grid">
-                            <div className="admin-system-stat-card">
-                              <span className="admin-system-stat-label">Status</span>
-                              <span
-                                className={`admin-system-pill admin-system-pill--${
-                                  systemStatus.backups?.level === "ok"
-                                    ? "ok"
-                                    : systemStatus.backups?.level === "warning"
-                                      ? "warn"
-                                      : "bad"
-                                }`}
-                              >
-                                {systemStatus.backups?.level === "ok"
-                                  ? "Körd"
-                                  : systemStatus.backups?.level === "warning"
-                                    ? "Försenad"
-                                    : "Saknas"}
-                              </span>
-                              <span className="muted">
-                                {systemStatus.backups?.level === "ok"
-                                  ? "En backup har körts det senaste dygnet."
-                                  : systemStatus.backups?.level === "warning"
-                                    ? "Ingen backup de senaste 26 timmarna."
-                                    : "Ingen backup de senaste 48 timmarna."}
-                              </span>
-                            </div>
-                            <div className="admin-system-stat-card">
-                              <span className="admin-system-stat-label">Senaste körning</span>
-                              <strong>
-                                {formatStatusTimestamp(systemStatus.backups?.latest?.lastModified)}
-                              </strong>
-                            </div>
-                            <div className="admin-system-stat-card">
-                              <span className="admin-system-stat-label">Senaste fil</span>
-                              <strong className="admin-status-backup-name">
-                                {systemStatus.backups?.latest?.name || "—"}
-                              </strong>
-                              <span className="muted">
-                                {systemStatus.backups?.latest
-                                  ? formatStorageBytes(systemStatus.backups.latest.size)
-                                  : "Ingen fil i prefixet"}
-                              </span>
-                            </div>
-                            <div className="admin-system-stat-card">
-                              <span className="admin-system-stat-label">Senaste 7 dagarna</span>
-                              <strong>{systemStatus.backups?.last7Days ?? 0}</strong>
-                              <span className="muted">
-                                {systemStatus.backups?.count ?? 0} filer totalt
-                              </span>
-                            </div>
-                          </div>
-                          {Array.isArray(systemStatus.backups?.recent) &&
-                          systemStatus.backups.recent.length > 0 ? (
-                            <div className="table-wrap">
-                              <table className="table">
-                                <thead>
-                                  <tr>
-                                    <th>Fil</th>
-                                    <th>Körd</th>
-                                    <th>Storlek</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {systemStatus.backups.recent.map((file) => (
-                                    <tr key={`${file.name}-${file.lastModified}`}>
-                                      <td>{file.name}</td>
-                                      <td>{formatStatusTimestamp(file.lastModified)}</td>
-                                      <td>{formatStorageBytes(file.size)}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ) : null}
+                          <AdminBackupPanel title="Databas" status={systemStatus.backups?.database} />
+                          <AdminBackupPanel title="Uppladdningar" status={systemStatus.backups?.uploads} />
                         </>
                       )}
                     </section>
@@ -13328,8 +13356,25 @@ const AdminPage = () => {
                 <>
                 <section className="admin-status-testmail">
                   <h3 className="admin-subsection-title">Testmail</h3>
-                  <p className="muted">Skicka ett provkvitto för att kontrollera att utskicken fungerar.</p>
+                  <p className="muted">
+                    Välj en mailtyp och skicka ett prov med exempeldata. Inget köp, ingen bokning och ingen utbetalning görs.
+                  </p>
                   <form className="admin-form" onSubmit={handleTestEmail}>
+                    <fieldset className="admin-testmail-types">
+                      <legend className="field-label">Typ av mail</legend>
+                      {TEST_EMAIL_OPTIONS.map((option) => (
+                        <label key={option.id} className="admin-testmail-type">
+                          <input
+                            type="radio"
+                            name="testEmailType"
+                            value={option.id}
+                            checked={testEmailType === option.id}
+                            onChange={() => setTestEmailType(option.id)}
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      ))}
+                    </fieldset>
                     <label className="field">
                       <span className="field-label">E-post</span>
                       <input
@@ -13341,6 +13386,8 @@ const AdminPage = () => {
                         required
                       />
                     </label>
+                    {testEmailNotice ? <p className="admin-info-text">{testEmailNotice}</p> : null}
+                    {testEmailError ? <p className="admin-error">{testEmailError}</p> : null}
                     <div className="admin-actions">
                       <button className="button button-outline" type="submit" disabled={loading}>
                         {loading ? "Skickar…" : "Skicka testmail"}
