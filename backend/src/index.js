@@ -25,6 +25,7 @@ import QRCode from "qrcode";
 import { captchaMatches, createDemoCaptchaCode, createDemoCaptchaPng } from "./demoCaptcha.js";
 import { startHealthMonitor, sendDbMonitorAlert } from "./healthMonitor.js";
 import { assertHeroImageAspectRatio, optimizeImageFile } from "./imageOptimize.js";
+import { startUploadsBackup } from "./uploadsBackup.js";
 import { getUploadDirectoryStats, getVolumeStats } from "./uploadStats.js";
 import {
   ANALYTICS_TZ,
@@ -17336,6 +17337,7 @@ waitForDatabase(pool)
   .then(() => loadPayoutFeeFromDb())
   .then(() => {
     startHealthMonitor(pool);
+    startUploadsBackup(UPLOAD_DIR);
     startActivityLogRetention();
     app.listen(PORT, () => {
       // eslint-disable-next-line no-console
