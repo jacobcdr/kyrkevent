@@ -5008,6 +5008,9 @@ const AdminPage = () => {
   const [ticketPriceCapInput, setTicketPriceCapInput] = useState("");
   const [ticketPriceCapSaving, setTicketPriceCapSaving] = useState(false);
   const [ticketPriceCapMessage, setTicketPriceCapMessage] = useState("");
+  const [eventInactiveDaysInput, setEventInactiveDaysInput] = useState("");
+  const [eventInactiveDaysSaving, setEventInactiveDaysSaving] = useState(false);
+  const [eventInactiveDaysMessage, setEventInactiveDaysMessage] = useState("");
   const [payoutFeeInput, setPayoutFeeInput] = useState("");
   const [payoutFeeSaving, setPayoutFeeSaving] = useState(false);
   const [payoutFeeMessage, setPayoutFeeMessage] = useState("");
@@ -5941,6 +5944,15 @@ const AdminPage = () => {
       );
       return;
     }
+    const eventLabel = selectedCandidate?.eventName || "det valda eventet";
+    const amountLabel = amount.toLocaleString("sv-SE", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    const confirmed = window.confirm(
+      `Är du säker på att du vill registrera en delutbetalning på ${amountLabel} SEK för ${eventLabel}?\n\nDelutbetalningen spärrar inte återbetalning, och beloppet tas inte tillbaka om biljetterna återbetalas.`
+    );
+    if (!confirmed) return;
     setAdminPartialSubmitting(true);
     setAdminPartialMessage("");
     try {
@@ -6078,6 +6090,59 @@ const AdminPage = () => {
       setPremiumPriceInput(String(price));
     } catch {
       // Priset kan fyllas i manuellt om det inte går att hämta.
+    }
+  };
+
+  const loadEventInactiveDays = async () => {
+    if (!token) return;
+    try {
+      const response = await fetch(`${API_BASE}/admin/platform-settings/event-inactive-after-days`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) return;
+      const days = data.days == null ? null : Number(data.days);
+      setEventInactiveDaysInput(Number.isInteger(days) && days >= 0 ? String(days) : "");
+    } catch {
+      // Antalet kan fyllas i manuellt om det inte går att hämta.
+    }
+  };
+
+  const handleSaveEventInactiveDays = async (event) => {
+    event.preventDefault();
+    if (!token || eventInactiveDaysSaving) return;
+    const raw = String(eventInactiveDaysInput).trim();
+    const clearing = raw === "";
+    const days = clearing ? null : Number(raw);
+    if (!clearing && (!Number.isInteger(days) || days < 0)) {
+      setEventInactiveDaysMessage("Ange antal dagar som ett heltal, 0 eller högre.");
+      return;
+    }
+    setEventInactiveDaysSaving(true);
+    setEventInactiveDaysMessage("");
+    try {
+      const response = await fetch(`${API_BASE}/admin/platform-settings/event-inactive-after-days`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ days: clearing ? null : days })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte spara inställningen.");
+      }
+      const saved = data.days == null ? null : Number(data.days);
+      const nextDays = Number.isInteger(saved) && saved >= 0 ? saved : null;
+      setEventInactiveDaysInput(nextDays == null ? "" : String(nextDays));
+      setEventInactiveDaysMessage(
+        nextDays == null ? "Automatisk avslutning togs bort." : "Inställningen sparades."
+      );
+    } catch (err) {
+      setEventInactiveDaysMessage(err.message || "Kunde inte spara inställningen.");
+    } finally {
+      setEventInactiveDaysSaving(false);
     }
   };
 
@@ -6730,6 +6795,7 @@ const AdminPage = () => {
       loadPremiumPrice();
       loadTicketPriceCap();
       loadPayoutFee();
+      loadEventInactiveDays();
       loadAdminPartialCandidates();
       loadAdminOrganizations();
       loadAdminEventLinks();
@@ -11407,6 +11473,7 @@ const AdminPage = () => {
                       loadServiceFeeTierSettings(token).catch(() => {});
                       loadTicketPriceCap();
                       loadPayoutFee();
+                      loadEventInactiveDays();
                       loadPremiumDiscountCodes();
                     }
                   }}
@@ -11601,8 +11668,13 @@ const AdminPage = () => {
             ) : null}
             {adminPaymentsChartData.series.length > 0 ? (
               <>
-                <div style={{ width: "100%", height: 320, marginBottom: "1rem" }}>
-                  <ResponsiveContainer width="100%" height="100%">
+                <div className="admin-payments-chart">
+                  <ResponsiveContainer
+                    width="100%"
+                    height={320}
+                    minWidth={0}
+                    initialDimension={{ width: 640, height: 320 }}
+                  >
                     <BarChart
                       data={adminPaymentsChartData.series.map((s) => ({
                         ...s,
@@ -11954,7 +12026,11 @@ const AdminPage = () => {
                 ) : null}
                 {ekonomiSubTab === "payouts" ? (
                 <>
+            <section className="admin-partial-payout-warning">
             <h3 className="admin-subsection-title">Delutbetalning event</h3>
+            <p className="admin-partial-payout-warning-text">
+              En delutbetalning spärrar inte återbetalning. Biljetterna kan fortfarande återbetalas efteråt, och det utbetalda beloppet tas inte tillbaka. Arrangören kan alltså ha fått upp till 70 % samtidigt som kunderna får pengarna tillbaka.
+            </p>
             <p className="muted" style={{ marginBottom: "1rem" }}>
               Registrera delutbetalning endast för pågående event med kvarvarande intäkter. Avslutade event utbetalas i sin helhet
               via vanlig utbetalningsbegäran. Delutbetalningar är avgiftsfria. Varje event kan endast delutbetalas en gång och högst med 70% av eventets totala intäkter.
@@ -12039,6 +12115,7 @@ const AdminPage = () => {
                 ) : null}
               </form>
             )}
+            </section>
             <h3 className="admin-subsection-title admin-subsection-title-spaced">Förfrågan eventutbetalning</h3>
             <p className="muted" style={{ marginTop: 0 }}>
               SIE 1 bokför inbetalningen. Skulden på 2890 är beloppet efter utbetalningsavgift, och avgiften inklusive moms ligger på 3041. SIE 2 kvittar bara det belopp som betalas ut till arrangören.
@@ -13546,6 +13623,35 @@ const AdminPage = () => {
                   {payoutFeeMessage ? (
                     <p className={payoutFeeMessage.includes("sparades") ? "admin-info-text" : "admin-error admin-error-inline"}>
                       {payoutFeeMessage}
+                    </p>
+                  ) : null}
+                </form>
+                <h3 className="admin-subsection-title admin-subsection-title-spaced">Inaktivera event efter antal dagar</h3>
+                <p className="muted">
+                  Ange hur många dagar efter eventets slutdatum som den publika sidan ska visa att eventet är avslutat. Anmälan stängs samtidigt. Saknas slutdatum används startdatumet. Lämna rutan tom om eventen ska vara kvar.
+                </p>
+                <form className="admin-premium-price-form" onSubmit={handleSaveEventInactiveDays}>
+                  <label className="field">
+                    <span className="field-label">Antal dagar</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      value={eventInactiveDaysInput}
+                      onChange={(e) => {
+                        setEventInactiveDaysInput(e.target.value);
+                        setEventInactiveDaysMessage("");
+                      }}
+                      placeholder="Inte aktiverat"
+                    />
+                  </label>
+                  <button type="submit" className="button" disabled={eventInactiveDaysSaving}>
+                    {eventInactiveDaysSaving ? "Sparar…" : "Spara"}
+                  </button>
+                  {eventInactiveDaysMessage ? (
+                    <p className={eventInactiveDaysMessage.includes("sparades") || eventInactiveDaysMessage.includes("togs bort") ? "admin-info-text" : "admin-error admin-error-inline"}>
+                      {eventInactiveDaysMessage}
                     </p>
                   ) : null}
                 </form>
@@ -22405,6 +22511,14 @@ function App() {
     return <LandingPage initialSection={sitePage?.path || ""} />;
   }
 
+  if (event?.ended) {
+    return (
+      <div className="page public-event-page event-ended-page">
+        <p className="event-ended-notice" role="status">Detta event är avslutat</p>
+      </div>
+    );
+  }
+
   return (
     <div className="page public-event-page" ref={pageRef}>
       {event && heroBackground.url && !heroImageError ? (
@@ -22445,7 +22559,7 @@ function App() {
                   {heroTitleText}
                 </h1>
               ) : null}
-              {hero.showCtaButton !== false ? (
+              {hero.showCtaButton !== false && !event.ended ? (
                 <button
                   type="button"
                   className={`button hero-banner-cta hero-banner-cta--${parseHeroCtaWidth(hero.ctaButtonWidth)}`}
@@ -22660,7 +22774,7 @@ function App() {
             </div>
           );
         }
-        if (key === "formButton" && sectionVisibility.showFormButton) {
+        if (key === "formButton" && sectionVisibility.showFormButton && !event.ended) {
           return (
             <div className={sectionClass("invertFormButton", `section-form-button section-form-button--${formButtonWidth}`)} key="formButton" data-track-section="formButton">
               <button
@@ -22673,7 +22787,7 @@ function App() {
             </div>
           );
         }
-        if (key === "form") {
+        if (key === "form" && !event.ended) {
           return (
             <div className="section" key="form" id="form-section" data-track-section="form">
               <h2>Anmäl dig här</h2>

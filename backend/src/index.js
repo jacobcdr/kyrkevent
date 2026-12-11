@@ -299,6 +299,44 @@ const savePayoutFeeToDb = async (amount) => {
   cachedPayoutFeeAmount = amount;
   return cachedPayoutFeeAmount;
 };
+const PLATFORM_SETTINGS_EVENT_INACTIVE_DAYS_KEY = "event_inactive_after_days";
+const EVENT_INACTIVE_DAYS_MAX = 3650;
+let cachedEventInactiveAfterDays = null;
+const parseEventInactiveAfterDays = (value) => {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  if (!/^\d+$/.test(String(value).trim())) return null;
+  const parsed = Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > EVENT_INACTIVE_DAYS_MAX) return null;
+  return parsed;
+};
+const getEventInactiveAfterDays = () => cachedEventInactiveAfterDays;
+const loadEventInactiveAfterDaysFromDb = async () => {
+  try {
+    const result = await pool.query(
+      "SELECT value FROM platform_settings WHERE key = $1",
+      [PLATFORM_SETTINGS_EVENT_INACTIVE_DAYS_KEY]
+    );
+    cachedEventInactiveAfterDays =
+      result.rowCount === 0 ? null : parseEventInactiveAfterDays(result.rows[0]?.value);
+  } catch {
+    cachedEventInactiveAfterDays = null;
+  }
+  return cachedEventInactiveAfterDays;
+};
+const saveEventInactiveAfterDaysToDb = async (days) => {
+  await pool.query(
+    `
+      INSERT INTO platform_settings (key, value, updated_at)
+      VALUES ($1, $2::jsonb, NOW())
+      ON CONFLICT (key) DO UPDATE SET
+        value = EXCLUDED.value,
+        updated_at = NOW()
+    `,
+    [PLATFORM_SETTINGS_EVENT_INACTIVE_DAYS_KEY, JSON.stringify(days)]
+  );
+  cachedEventInactiveAfterDays = days;
+  return cachedEventInactiveAfterDays;
+};
 const ticketPriceCapViolation = async (amount, { eventId, priceId } = {}) => {
   const cap = getTicketPriceCap();
   if (cap == null) return null;
@@ -3266,7 +3304,8 @@ app.get("/events/:slug", async (req, res) => {
       res.status(404).json({ ok: false, error: "Event not found" });
       return;
     }
-    res.json({ ok: true, event: formatEventDates(result.rows[0]) });
+    const event = formatEventDates(result.rows[0]);
+    res.json({ ok: true, event: { ...event, ended: isPublicEventEnded(result.rows[0]) } });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to load event" });
   }
@@ -4070,6 +4109,10 @@ app.post("/bookings", bookingLimiter, async (req, res) => {
       [parsed.payload.eventId]
     );
     const eventRow = eventResult.rows[0];
+    if (isPublicEventEnded(eventRow)) {
+      res.status(400).json({ ok: false, error: "Detta event är avslutat." });
+      return;
+    }
     if (isRegistrationClosed(eventRow)) {
       res.status(400).json({ ok: false, error: "Det går inte att registrera anmälningar efter eventdatum eller efter senaste anmälningsdag." });
       return;
@@ -4197,6 +4240,10 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
     [parsed.payload.eventId]
   );
   const eventRow = eventDateResult.rows[0];
+  if (isPublicEventEnded(eventRow)) {
+    res.status(400).json({ ok: false, error: "Detta event är avslutat." });
+    return;
+  }
   if (isRegistrationClosed(eventRow)) {
     res.status(400).json({ ok: false, error: "Det går inte att registrera anmälningar efter eventdatum eller efter senaste anmälningsdag." });
     return;
@@ -4586,6 +4633,10 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
     [eventId]
   );
   const eventRow = eventDateResult.rows[0];
+  if (isPublicEventEnded(eventRow)) {
+    res.status(400).json({ ok: false, error: "Detta event är avslutat." });
+    return;
+  }
   if (isRegistrationClosed(eventRow)) {
     res.status(400).json({ ok: false, error: "Det går inte att registrera anmälningar efter eventdatum eller efter senaste anmälningsdag." });
     return;
@@ -7011,6 +7062,16 @@ function todayDateStr() {
   return `${y}-${mo}-${da}`;
 }
 
+function isPublicEventEnded(eventRow) {
+  const days = getEventInactiveAfterDays();
+  if (days == null) return false;
+  const endDate = toDateOnlyString(eventRow?.event_end_date ?? eventRow?.event_start_date);
+  if (!endDate) return false;
+  const cutoff = addDaysToDateStr(endDate, days);
+  if (!cutoff) return false;
+  return todayDateStr() >= cutoff;
+}
+
 function isRegistrationClosed(eventRow) {
   const today = todayDateStr();
   const endDate = toDateOnlyString(eventRow?.event_end_date ?? eventRow?.event_start_date);
@@ -8227,6 +8288,26 @@ app.get("/admin/ticket-price-cap", requireAdmin, async (_req, res) => {
   res.json({ ok: true, maxAmount: getTicketPriceCap() });
 });
 
+app.get("/admin/platform-settings/event-inactive-after-days", requireAdmin, requireSuperAdmin, async (_req, res) => {
+  res.json({ ok: true, days: getEventInactiveAfterDays() });
+});
+
+app.put("/admin/platform-settings/event-inactive-after-days", requireAdmin, requireSuperAdmin, async (req, res) => {
+  const raw = req.body?.days;
+  const clearing = raw === null || raw === undefined || String(raw).trim() === "";
+  const days = clearing ? null : parseEventInactiveAfterDays(raw);
+  if (!clearing && days == null) {
+    res.status(400).json({ ok: false, error: "Ange antal dagar som ett heltal, 0 eller högre." });
+    return;
+  }
+  try {
+    const saved = await saveEventInactiveAfterDaysToDb(days);
+    res.json({ ok: true, days: saved });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: "Kunde inte spara inställningen." });
+  }
+});
+
 app.put("/admin/platform-settings/ticket-price-cap", requireAdmin, requireSuperAdmin, async (req, res) => {
   const raw = req.body?.maxAmount;
   const clearing = raw === null || raw === undefined || String(raw).trim() === "";
@@ -9346,12 +9427,6 @@ app.post("/admin/events/:eventId/anonymize-bookings", requireAdmin, async (req, 
 
 app.get("/admin/partial-payout-candidates", requireAdmin, requireSuperAdmin, async (req, res) => {
   try {
-    if (Number(eventRow.rows[0].user_id) !== Number(req.userId) && !(await userIsSuperAdmin(req.userId))) {
-      return res.status(403).json({
-        ok: false,
-        error: "Endast ägaren kan anonymisera bokningar."
-      });
-    }
     const eventsResult = await pool.query(
       `
         SELECT e.id, e.name, e.user_id, e.event_start_date, e.event_end_date,
@@ -17335,6 +17410,7 @@ waitForDatabase(pool)
   .then(() => loadPremiumDiscountCodesFromDb())
   .then(() => loadTicketPriceCapFromDb())
   .then(() => loadPayoutFeeFromDb())
+  .then(() => loadEventInactiveAfterDaysFromDb())
   .then(() => {
     startHealthMonitor(pool);
     startUploadsBackup(UPLOAD_DIR);

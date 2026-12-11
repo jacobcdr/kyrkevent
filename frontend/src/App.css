@@ -1286,6 +1286,21 @@ body.public-event-body {
   background: var(--accent);
 }
 
+.event-ended-page {
+  min-height: 70vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.event-ended-notice {
+  margin: 0;
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
 .public-event-page > #form-section {
   --section-fill: var(--public-form-wash);
   background: var(--public-form-wash);
@@ -4592,6 +4607,32 @@ fieldset.field {
   background: color-mix(in srgb, #d97706 14%, var(--card));
   color: #b45309;
   border: 1px solid color-mix(in srgb, #d97706 35%, var(--border));
+}
+
+.admin-partial-payout-warning {
+  margin: 0 0 1.5rem;
+  padding: 1rem 1.1rem 0.35rem;
+  border: 1px solid #e53935;
+  border-radius: 12px;
+  background: #ffebee;
+}
+
+.admin-partial-payout-warning-text {
+  margin: 0 0 0.75rem;
+  color: #b71c1c;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.admin-partial-payout-warning .admin-partial-payout-form {
+  margin-bottom: 0.85rem;
+}
+
+.admin-payments-chart {
+  width: 100%;
+  min-width: 0;
+  height: 320px;
+  margin-bottom: 1rem;
 }
 
 .admin-partial-payout-form {
