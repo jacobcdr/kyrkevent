@@ -2831,6 +2831,17 @@ const CopyEventUrlButton = ({ url }) => {
 
 const SITE_TITLE = HOME.title;
 
+const organizerLogos = [
+  { src: "/pingstjkpg.png", alt: "Pingst Jönköping" },
+  { src: "/equmenia.png", alt: "Equmeniakyrkan" },
+  { src: "/sea.png", alt: "Svenska Evangeliska Missionsalliansen" },
+  { src: "/frals.png", alt: "Frälsningsarmén" },
+  { src: "/pingsthkv.png", alt: "Pingstkyrkan Huskvarna" },
+  { src: "/kungstport.png", alt: "Kungsportskyrkan" },
+  { src: "/pingstkax.png", alt: "Pingstkyrkan Kaxholmen" },
+  { src: "/stronger.png", alt: "Stronger Together" },
+];
+
 const LandingPage = ({ initialSection = "" }) => {
   const [demoForm, setDemoForm] = useState({ name: "", email: "", phone: "", about: "" });
   const [demoWebsite, setDemoWebsite] = useState("");
@@ -2839,6 +2850,7 @@ const LandingPage = ({ initialSection = "" }) => {
   const [demoSending, setDemoSending] = useState(false);
   const [demoSent, setDemoSent] = useState(false);
   const [demoError, setDemoError] = useState("");
+  const landingRevealRef = useRef(null);
 
   const loadDemoToken = async () => {
     const response = await fetch(demoRequestUrl("/demo-request-token"));
@@ -2931,6 +2943,28 @@ const LandingPage = ({ initialSection = "" }) => {
     scrollToSection();
     window.requestAnimationFrame(scrollToSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    const root = landingRevealRef.current;
+    if (!root) return undefined;
+    const blocks = [...root.querySelectorAll(".landing-reveal")];
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      blocks.forEach((block) => block.classList.add("is-visible"));
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("is-visible");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.22 }
+    );
+    blocks.forEach((block) => observer.observe(block));
+    return () => observer.disconnect();
+  }, []);
   return (
     <div className="page landing-page">
       <LandingHero />
@@ -3061,31 +3095,52 @@ const LandingPage = ({ initialSection = "" }) => {
           </form>
         )}
       </section>
-      <section className="landing-example" aria-labelledby="landing-example-heading">
-        <h2 id="landing-example-heading">Så här kan din anmälningssida se ut</h2>
-        <video
-          className="landing-example-video"
-          src="/webmobpress.mp4"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-          aria-label="Exempel på en anmälningssida"
-        />
-        <h2 id="landing-stats-heading" className="landing-example-follow">
-          Statistik över dina bokningar
-        </h2>
-        <img
-          className="landing-example-shot"
-          src="/stat1.png"
-          alt="Biljettstatistik och incheckning"
-        />
-        <img
-          className="landing-example-shot"
-          src="/bokningar.png"
-          alt="Bokningslista med intäkter och deltagare"
-        />
+      <section className="landing-organizers" id="arrangorer" aria-labelledby="landing-organizers-heading">
+        <h2 id="landing-organizers-heading">Urval av arrangörer</h2>
+        <div className="landing-organizers-slider">
+          <div className="landing-organizers-track">
+            <div className="landing-organizers-set">
+              {organizerLogos.map((logo) => (
+                <img key={logo.src} src={logo.src} alt={logo.alt} />
+              ))}
+            </div>
+            <div className="landing-organizers-set landing-organizers-copy" aria-hidden="true">
+              {organizerLogos.map((logo) => (
+                <img key={`copy-${logo.src}`} src={logo.src} alt="" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+      <section className="landing-example" ref={landingRevealRef} aria-labelledby="landing-example-heading">
+        <div className="landing-reveal">
+          <h2 id="landing-example-heading">Så här kan din anmälningssida se ut</h2>
+          <video
+            className="landing-example-video"
+            src="/webmobpress.mp4"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            aria-label="Exempel på en anmälningssida"
+          />
+        </div>
+        <div className="landing-reveal">
+          <h2 id="landing-stats-heading" className="landing-example-follow">
+            Statistik över dina bokningar
+          </h2>
+          <img
+            className="landing-example-shot"
+            src="/stat1.png"
+            alt="Biljettstatistik och incheckning"
+          />
+          <img
+            className="landing-example-shot"
+            src="/bokningar.png"
+            alt="Bokningslista med intäkter och deltagare"
+          />
+        </div>
       </section>
       <LandingDetails />
       <SiteFooter />
@@ -22515,6 +22570,27 @@ function App() {
     return (
       <div className="page public-event-page event-ended-page">
         <p className="event-ended-notice" role="status">Detta event är avslutat</p>
+        <footer className="public-host-footer" aria-label="Kyrkevent sidfot">
+          <a
+            href="https://kyrkevent.se"
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Öppna kyrkevent.se"
+          >
+            <img
+              src="/kyrkevent2.png"
+              alt="Kyrkevent.se"
+              className="public-host-footer-logo"
+            />
+          </a>
+          <div className="public-host-footer-text">
+            Använd{" "}
+            <a href="https://kyrkevent.se" target="_blank" rel="noreferrer">
+              kyrkevent.se
+            </a>{" "}
+            för att skapa anmälningar till dina evenemang.
+          </div>
+        </footer>
       </div>
     );
   }
