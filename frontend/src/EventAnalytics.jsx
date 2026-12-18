@@ -114,21 +114,80 @@ const CHECKIN_SLICE_COLORS = {
   open: "#cbd5e1"
 };
 
+const STATS_CARD_HELP = {
+  paid: {
+    title: "Antal betalande Online",
+    body: "Biljetter som är betalda Online och som fortfarande har en intäkt kvar efter eventuella återbetalningar. En delåterbetald biljett räknas med så länge det återstår ett belopp. Manuellt tillagda poster, externt betalda biljetter och makulerade anmälningar räknas inte med."
+  },
+  free: {
+    title: "Antal gratis",
+    body: "Bekräftade anmälningar med biljettpris 0 kr, helt återbetalda biljetter och manuellt tillagda poster med pris 0 kr som inte är markerade som betalda externt. Makulerade anmälningar räknas inte med."
+  },
+  total: {
+    title: "Totalt antal",
+    body: "Summan av antal betalande Online, antal manuellt betalande och antal gratis. Makulerade anmälningar räknas inte med."
+  },
+  revenue: {
+    title: "Totala intäkter online",
+    body: "Summan av biljetter betalda Online, minus återbetalningar. Samma belopp används som underlag för utbetalning. Makulering påverkar inte summan. Manuellt tillagda belopp, även när de är betalda externt, ingår inte."
+  },
+  manualCount: {
+    title: "Antal manuellt betalande",
+    body: "Manuellt tillagda bokningar med ett biljettpris över 0 kr som inte är makulerade. De ingår inte i antal betalande Online. Beloppet kan inte återbetalas och betalas inte ut."
+  },
+  manual: {
+    title: "Manuella betalningar",
+    body: "Det sammanlagda biljettpriset för manuellt tillagda bokningar som inte är makulerade. Beloppet ingår inte i totala intäkter online, betalas inte ut och kan inte återbetalas."
+  },
+  vat: {
+    title: "Momssats",
+    body: "Momssatsen som gäller för biljetter till det här eventet. Om arrangören är momsbefriad står det Momsbefriad."
+  },
+  views: {
+    title: "Besök på eventsidan",
+    body: "Antal gånger eventsidan har öppnats. Samma besökare kan räknas flera gånger."
+  }
+};
+
 export function EventOverviewStats({
   paidCount = 0,
   freeCount = 0,
   totalCount = 0,
   revenueText = "0,00",
+  manualPaidCount = null,
+  manualRevenueText = null,
   vatLabel = "–",
   pageViews = 0,
   includeKeys,
   onMoreClick
 }) {
+  const [helpKey, setHelpKey] = useState(null);
+  const help = helpKey ? STATS_CARD_HELP[helpKey] : null;
   const items = [
-    { key: "paid", label: "Antal betalande", value: Number(paidCount).toLocaleString("sv-SE"), tone: "green" },
+    { key: "paid", label: "Antal betalande Online", value: Number(paidCount).toLocaleString("sv-SE"), tone: "green" },
+    ...(manualPaidCount
+      ? [
+          {
+            key: "manualCount",
+            label: "Antal manuellt betalande",
+            value: Number(manualPaidCount).toLocaleString("sv-SE"),
+            tone: "orange"
+          }
+        ]
+      : []),
     { key: "free", label: "Antal gratis", value: Number(freeCount).toLocaleString("sv-SE"), tone: "slate" },
     { key: "total", label: "Totalt antal", value: Number(totalCount).toLocaleString("sv-SE"), tone: "blue" },
-    { key: "revenue", label: "Totala intäkter", value: `${revenueText} SEK`, tone: "gold" },
+    { key: "revenue", label: "Totala intäkter online", value: `${revenueText} SEK`, tone: "gold" },
+    ...(manualRevenueText
+      ? [
+          {
+            key: "manual",
+            label: "Manuella betalningar",
+            value: `${manualRevenueText} SEK`,
+            tone: "orange"
+          }
+        ]
+      : []),
     { key: "vat", label: "Momssats", value: vatLabel || "–", tone: "slate" },
     { key: "views", label: "Besök på eventsidan", value: Number(pageViews).toLocaleString("sv-SE"), tone: "teal" }
   ].filter((item) => !includeKeys || includeKeys.includes(item.key));
@@ -140,6 +199,21 @@ export function EventOverviewStats({
           <div key={item.key} className={`stats-overview-card stats-overview-card--${item.tone}`}>
             <span>{item.label}</span>
             <strong>{item.value}</strong>
+            {STATS_CARD_HELP[item.key] ? (
+              <button
+                type="button"
+                className="stats-overview-card-info"
+                aria-label={`Vad betyder ${item.label}?`}
+                title="Vad betyder det här?"
+                onClick={() => setHelpKey(item.key)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="16" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12.01" y2="8" />
+                </svg>
+              </button>
+            ) : null}
           </div>
         ))}
         {onMoreClick ? (
@@ -153,6 +227,27 @@ export function EventOverviewStats({
           </button>
         ) : null}
       </div>
+      {help ? (
+        <div className="toaster-overlay" onClick={() => setHelpKey(null)}>
+          <div
+            className="toaster"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stats-card-help-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="stats-card-help-title" className="toaster-title">
+              {help.title}
+            </h3>
+            <p className="toaster-message">{help.body}</p>
+            <div className="toaster-actions">
+              <button type="button" className="button" onClick={() => setHelpKey(null)}>
+                Stäng
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -828,7 +923,7 @@ export function EventAnalytics({ apiBase, token, eventId, overview, bookings = [
       ? `Unika besökare per timme – ${formatDayLong(data.from)}`
       : "Unika besökare över tid";
 
-  const ticketOverviewKeys = ["paid", "free", "total", "revenue", "vat"];
+  const ticketOverviewKeys = ["paid", "free", "total", "revenue", "manualCount", "manual", "vat"];
 
   return (
     <>

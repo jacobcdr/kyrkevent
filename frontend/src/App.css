@@ -3672,6 +3672,14 @@ fieldset.field {
   font-weight: 600;
 }
 
+.admin-vat-rate-warning-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.3rem;
+  color: #d97706;
+  vertical-align: -0.2em;
+}
+
 .admin-vat-rate-heading-hint {
   font-size: 0.82rem;
   font-weight: 400;
@@ -4677,6 +4685,12 @@ fieldset.field {
   border-color: #e4e7ec;
 }
 
+.status-payment-external {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+
 .status-payment-partial {
   background: #eff8ff;
   color: #175cd3;
@@ -5174,12 +5188,36 @@ fieldset.field {
   background: var(--accent);
 }
 
-.stats-overview-card span {
+.stats-overview-card > span {
+  padding-right: 1.15rem;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+.stats-overview-card-info {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #667085);
+  cursor: pointer;
+}
+
+.stats-overview-card-info:hover,
+.stats-overview-card-info:focus-visible {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .stats-overview-card strong {
@@ -5204,6 +5242,10 @@ fieldset.field {
 
 .stats-overview-card--gold::before {
   background: #eab308;
+}
+
+.stats-overview-card--orange::before {
+  background: #ea580c;
 }
 
 .stats-overview-card--slate::before {
@@ -5289,6 +5331,11 @@ fieldset.field {
 .receipt-price-table th:first-child,
 .receipt-price-table td:first-child {
   text-align: left;
+}
+
+.receipt-price-table th:not(:first-child),
+.receipt-price-table td:not(:first-child) {
+  white-space: nowrap;
 }
 
 .receipt-price-table thead th {
@@ -5896,6 +5943,21 @@ select.goog-te-combo {
   font-size: 0.95rem;
   line-height: 1.45;
   color: var(--muted);
+}
+
+.toaster-message:has(+ .toaster-active-events) {
+  margin-bottom: 0.85rem;
+}
+
+.toaster-active-events {
+  margin: 0 0 1.1rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, #d97706 16%, var(--card));
+  color: #9a3412;
+  font-weight: 700;
+  font-size: 1.02rem;
+  line-height: 1.35;
 }
 
 .toaster-actions {
@@ -7092,6 +7154,79 @@ select.goog-te-combo {
   color: var(--muted, #888);
 }
 
+.admin-booking-row-manual {
+  background: #fffaf5;
+}
+
+.admin-booking-row-manual td:first-child {
+  box-shadow: inset 3px 0 0 #ea580c;
+}
+
+.admin-booking-manual-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #c2410c;
+  cursor: default;
+}
+
+.manual-booking-modal {
+  width: min(720px, 100% - 2rem);
+}
+
+.manual-booking-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.manual-booking-intro,
+.manual-booking-pay-note {
+  margin: 0 0 0.85rem;
+}
+
+.manual-booking-tickets {
+  border: 0;
+  margin: 0.25rem 0 0.85rem;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.manual-booking-tickets legend {
+  margin-bottom: 0.35rem;
+}
+
+.manual-booking-ticket {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  cursor: pointer;
+}
+
+.manual-booking-ticket.is-selected {
+  border-color: #c2410c;
+  background: #fff7ed;
+}
+
+.manual-booking-ticket.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.manual-booking-ticket input {
+  margin-top: 0.2rem;
+}
+
 .admin-booking-row-voided .admin-booking-void-cell,
 .admin-booking-row-voided .status-pill {
   text-decoration: none;
@@ -7167,15 +7302,96 @@ select.goog-te-combo {
 
 .admin-bookings-info-content ul {
   margin: 0;
-  padding-left: 1.2rem;
-}
-
-.admin-bookings-info-content li + li {
-  margin-top: 0.35rem;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.7rem;
 }
 
 .admin-bookings-info-content p {
   margin: 0.35rem 0 0;
+}
+
+.admin-bookings-info-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.admin-bookings-info-item > span:last-child,
+.admin-bookings-info-item > p {
+  flex: 1;
+  min-width: 0;
+  padding-top: 0.18rem;
+}
+
+.admin-bookings-info-item > p {
+  margin: 0;
+}
+
+.admin-bookings-info-icon {
+  flex: 0 0 1.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text, #333);
+}
+
+.admin-bookings-info-icon.is-receipt {
+  color: #1565c0;
+}
+
+.admin-bookings-info-icon.is-refund {
+  color: #2e7d32;
+}
+
+.admin-bookings-info-icon.is-void {
+  color: #c62828;
+}
+
+.admin-bookings-info-icon.is-undo {
+  background: #fdecea;
+  border-color: #e57373;
+  color: #c62828;
+}
+
+.admin-bookings-info-icon.is-lock {
+  color: #667085;
+  opacity: 0.8;
+}
+
+.admin-bookings-info-icon.is-manual {
+  border-color: transparent;
+  background: transparent;
+  color: #c2410c;
+}
+
+.admin-bookings-info-icon.is-summary,
+.admin-bookings-info-icon.is-revenue,
+.admin-bookings-info-icon.is-price {
+  color: var(--accent);
+}
+
+.admin-bookings-info-pill {
+  flex: 0 0 auto;
+  margin-top: 0.08rem;
+}
+
+.admin-bookings-info-example {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
+.admin-bookings-info-example .admin-bookings-info-pill {
+  margin-top: 0;
 }
 
 .admin-booking-void-cell {

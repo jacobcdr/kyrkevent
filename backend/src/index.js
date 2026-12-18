@@ -1033,6 +1033,7 @@ const buildReceiptPriceTable = ({ ticketAmount, serviceFee, vatExempt, vatRatePe
       label: "Biljett",
       net: breakdown.ticketNet,
       vatAmount: breakdown.ticketVat,
+      vatRatePercent: vatExempt ? 0 : vatRatePercent,
       total: ticket
     });
   }
@@ -1043,10 +1044,17 @@ const buildReceiptPriceTable = ({ ticketAmount, serviceFee, vatExempt, vatRatePe
       label: "Serviceavgift",
       net: breakdown.serviceFeeNet,
       vatAmount: breakdown.serviceFeeVat,
+      vatRatePercent: SERVICE_FEE_VAT_RATE_PERCENT,
       total: fee
     });
   }
   return { rows, ...breakdown, showVatExemptNote: vatExempt === true && ticket > 0 };
+};
+
+const formatReceiptVatAmount = (amount, ratePercent) => {
+  const formatted = formatSek(amount);
+  if (typeof ratePercent !== "number" || !Number.isFinite(ratePercent)) return formatted;
+  return `${formatted} (${ratePercent} %)`;
 };
 
 const renderReceiptPriceTableText = (priceTable) => {
@@ -1056,7 +1064,7 @@ const renderReceiptPriceTableText = (priceTable) => {
   ];
   for (const row of priceTable.rows) {
     lines.push(
-      `${row.label.padEnd(20)} ${formatSek(row.net).padStart(14)} ${formatSek(row.vatAmount).padStart(10)} ${formatSek(row.total).padStart(10)}`
+      `${row.label.padEnd(20)} ${formatSek(row.net).padStart(14)} ${formatReceiptVatAmount(row.vatAmount, row.vatRatePercent).padStart(18)} ${formatSek(row.total).padStart(10)}`
     );
   }
   lines.push(
@@ -1087,7 +1095,7 @@ const renderReceiptPriceTableHtml = (priceTable) => {
       rowHtml([
         `<strong>${row.label}</strong>`,
         formatSek(row.net),
-        formatSek(row.vatAmount),
+        formatReceiptVatAmount(row.vatAmount, row.vatRatePercent),
         formatSek(row.total)
       ])
     )
@@ -1196,7 +1204,7 @@ function drawPayoutPdfAmountTable(doc, startY, rows, options = {}) {
     }
     doc.fillColor(isDeduction ? "#991b1b" : isEmphasis ? "#0f172a" : "#334155");
     doc.font(isEmphasis ? "Helvetica-Bold" : "Helvetica").fontSize(isEmphasis ? 10 : 9.5);
-    const amountText = `${isDeduction ? "− " : ""}${formatSekPdf(row.amount)}`;
+    const amountText = `${isDeduction ? "- " : ""}${formatSekPdf(row.amount)}`;
     doc.text(row.label, left + 8, y + 5, { width: labelWidth - 16 });
     doc.text(amountText, left + labelWidth, y + 5, { width: amountWidth - 8, align: "right" });
     y += rowHeight;
@@ -2213,7 +2221,8 @@ const buildReceiptEmail = ({
   eventConfirmationNote,
   confirmationChoices,
   vatExempt: vatExemptPayload,
-  vatRatePercent: vatRatePercentPayload
+  vatRatePercent: vatRatePercentPayload,
+  manualConfirmation
 }) => {
   const vatExempt = vatExemptPayload === true;
   const vatRatePercent = normalizeEventVatRatePercent(vatRatePercentPayload);
@@ -2265,6 +2274,72 @@ const buildReceiptEmail = ({
     eventHasPrices &&
     typeof priceAmount === "number" &&
     Number.isFinite(priceAmount);
+
+  if (manualConfirmation === true) {
+    const ticketPrice =
+      typeof priceAmount === "number" && Number.isFinite(priceAmount) ? formatSek(priceAmount) : "";
+    const lines = [
+      `Hej ${name || ""}!`,
+      "",
+      ...(confirmationNote ? [confirmationNote, ""] : []),
+      ...confirmationChoicesText,
+      eventName ? `Tack för din anmälan till ${eventName}.` : "Tack för din anmälan.",
+      "Det här är en bekräftelse. Kvitto ges separat av arrangören.",
+      "",
+      `Ordernummer: ${orderNumber}`,
+      `Datum & tid: ${createdDate.toLocaleString("sv-SE")}`,
+      name ? `Namn: ${name}` : null,
+      ...(eventName ? [`Event: ${eventName}`] : []),
+      ...(organizerName ? [`Arrangör: ${organizerName}`] : []),
+      ...(sellerOrgNumber ? [`Organisationsnummer: ${sellerOrgNumber}`] : []),
+      ...(sellerAddress ? [`Adress: ${sellerAddress}`] : []),
+      ...(priceName ? [`Biljett: ${priceName}`] : []),
+      ...(ticketPrice ? [`Pris: ${ticketPrice}`] : []),
+      "",
+      ...(organizerName ? ["Vänliga hälsningar,", organizerName] : ["Vänliga hälsningar"])
+    ].filter((line) => line !== null);
+    const detailRows = [
+      ["Ordernummer", orderNumber],
+      ["Datum & tid", createdDate.toLocaleString("sv-SE")],
+      ...(name ? [["Namn", name]] : []),
+      ...(eventName ? [["Event", eventName]] : []),
+      ...(organizerName ? [["Arrangör", organizerName]] : []),
+      ...(sellerOrgNumber ? [["Organisationsnummer", sellerOrgNumber]] : []),
+      ...(sellerAddress ? [["Adress", sellerAddress]] : []),
+      ...(priceName ? [["Biljett", priceName]] : []),
+      ...(ticketPrice ? [["Pris", ticketPrice]] : [])
+    ];
+    const html = `
+    <div style="font-family: Arial, sans-serif; color:#111827;">
+      <p>Hej ${name || ""}!</p>
+      ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationChoicesHtml}
+      <p>${eventName ? `Tack för din anmälan till <strong>${eventName}</strong>.` : "Tack för din anmälan."}</p>
+      <p>Det här är en bekräftelse. Kvitto ges separat av arrangören.</p>
+      <table style="border-collapse: collapse; width: 100%; max-width: 520px;">
+        <tbody>
+          ${detailRows
+            .map(
+              ([label, value]) => `
+            <tr>
+              <td style="padding:6px 8px; border-bottom:1px solid #e5e7eb;">${label}</td>
+              <td style="padding:6px 8px; border-bottom:1px solid #e5e7eb; text-align:right; font-weight:600;">${value}</td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+      <p style="margin-top:16px;">
+        Vänliga hälsningar${organizerName ? `<br/>${organizerName}` : ""}
+      </p>
+    </div>
+  `;
+    return {
+      subject: "Bokningsbekräftelse",
+      text: lines.join("\n"),
+      html
+    };
+  }
 
   if (!hasPrice) {
     const lines = [
@@ -2343,9 +2418,8 @@ const buildReceiptEmail = ({
     `Datum & tid: ${createdDate.toLocaleString("sv-SE")}`,
     ...(eventName ? [`Event: ${eventName}`] : []),
     `Betalning: ${RECEIPT_PAYMENT_METHOD}`,
-    `Säljare: ${sellerName}`,
+    `Säljare/Arrangör: ${sellerName}`,
     ...(sellerOrgNumber ? [`Organisationsnummer: ${sellerOrgNumber}`] : []),
-    ...(sellerAddress ? [`Adress: ${sellerAddress}`] : []),
     ...(priceName ? [`Biljett: ${priceName}`] : []),
     ...(discountAmount ? [`Rabatt${discountLabel}: -${formatSek(discountAmount)}`, ""] : [""]),
     ...renderReceiptPriceTableText(priceTable),
@@ -2355,7 +2429,6 @@ const buildReceiptEmail = ({
     ...(issuerOrgNumberDisplay && issuerOrgNumberDisplay !== "–"
       ? [`Organisationsnummer: ${issuerOrgNumberDisplay}`]
       : []),
-    ...(RECEIPT_SELLER_ADDRESS ? [`Adress: ${RECEIPT_SELLER_ADDRESS}`] : []),
     "",
     ...(organizerName ? ["Vänliga hälsningar,", organizerName] : ["Vänliga hälsningar"])
   ].filter(Boolean);
@@ -2365,9 +2438,8 @@ const buildReceiptEmail = ({
     ["Datum & tid", createdDate.toLocaleString("sv-SE")],
     ...(eventName ? [["Event", eventName]] : []),
     ["Betalning", RECEIPT_PAYMENT_METHOD],
-    ["Säljare", sellerName],
+    ["Säljare/Arrangör", sellerName],
     ...(sellerOrgNumber ? [["Organisationsnummer", sellerOrgNumber]] : []),
-    ...(sellerAddress ? [["Adress", sellerAddress]] : []),
     ...(priceName ? [["Biljett", priceName]] : []),
     ...(discountAmount
       ? [[`Rabatt${discountLabel}`, `-${formatSek(discountAmount)}`]]
@@ -2378,8 +2450,7 @@ const buildReceiptEmail = ({
     ["Biljett såld genom", RECEIPT_ISSUER],
     ...(issuerOrgNumberDisplay && issuerOrgNumberDisplay !== "–"
       ? [["Organisationsnummer", issuerOrgNumberDisplay]]
-      : []),
-    ...(RECEIPT_SELLER_ADDRESS ? [["Adress", RECEIPT_SELLER_ADDRESS]] : [])
+      : [])
   ];
 
   const html = `
@@ -2943,7 +3014,7 @@ const getParticipantCountForEvent = async (eventId) => {
       SELECT COUNT(*)::int AS count
       FROM bookings
       WHERE event_id = $1
-        AND (payment_status = 'manual' OR payment_status = 'paid')
+        AND payment_status IN ('manual', 'paid', 'external')
     `,
     [resolvedEventId]
   );
@@ -2976,7 +3047,7 @@ const loadPricesWithAvailability = async (eventId) => {
         SELECT ticket, COUNT(*)::int AS count
         FROM bookings
         WHERE event_id = $1
-          AND (payment_status = 'manual' OR payment_status = 'paid')
+          AND payment_status IN ('manual', 'paid', 'external')
           AND voided_at IS NULL
         GROUP BY ticket
       `,
@@ -6641,6 +6712,7 @@ const parsePrisToNumber = (v) => {
 /** Kvarvarande biljettintäkt efter delåterbetalning (serviceavgift ingår inte). */
 function getBookingNetTicketRevenue(booking) {
   const status = String(booking?.payment_status || "").toLowerCase();
+  if (booking?.added_manually === true || status === "external") return 0;
   if (status !== "paid" && status !== "refunded") return 0;
   const ticket = Math.round(parsePrisToNumber(booking?.pris) * 100) / 100;
   if (ticket < 0.01) return 0;
@@ -6948,7 +7020,7 @@ function payoutRefundLockErrorMessage(payoutStatus) {
 async function buildBookingRefundContext(bookingId, userId) {
   const bookingResult = await pool.query(
     `
-      SELECT b.id, b.event_id, b.name, b.email, b.pris, b.payment_status, b.refunded_at, b.refund_amount
+      SELECT b.id, b.event_id, b.name, b.email, b.pris, b.payment_status, b.refunded_at, b.refund_amount, b.added_manually
       FROM bookings b
       INNER JOIN events e ON e.id = b.event_id AND ${eventVisibleToUserCondition("e", "$2")}
       WHERE b.id = $1
@@ -6960,6 +7032,16 @@ async function buildBookingRefundContext(bookingId, userId) {
   }
   const booking = bookingResult.rows[0];
   const paymentStatus = String(booking.payment_status || "").toLowerCase();
+  if (paymentStatus === "external" || booking.added_manually === true) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        paymentStatus === "external"
+          ? "Den här posten är betald via ett annat system och kan inte återbetalas här."
+          : "Manuellt tillagda poster kan inte återbetalas här."
+    };
+  }
   if (paymentStatus !== "paid") {
     return { ok: false, status: 400, error: "Endast betalda biljetter kan återbetalas." };
   }
@@ -9637,6 +9719,8 @@ function writePayoutReceiptPdf(doc, {
   receiptLabel,
   organization,
   orgNumber,
+  recipientAddress,
+  recipientReference,
   eventNames,
   bookingCount,
   eventDates,
@@ -9726,7 +9810,8 @@ function writePayoutReceiptPdf(doc, {
     lines: [
       organization || "–",
       orgNumber ? `Org.nr: ${formatOrgNumberDisplay(orgNumber)}` : null,
-      "Mottagare enligt registrerad profil i Kyrkevent.se"
+      recipientAddress ? `Adress: ${recipientAddress}` : null,
+      recipientReference ? `Referens: ${recipientReference}` : null
     ]
   });
   y = Math.max(leftBottom, rightBottom) + 12;
@@ -9818,11 +9903,9 @@ function writePayoutReceiptPdf(doc, {
       y = doc.y + 8;
     } else {
       const vatLabel = vatRatePercent != null ? `${vatRatePercent} %` : "blandade satser";
-      doc.text(`Belopp exkl. moms: ${formatSekPdf(vatExclAmount)}`, left, y, { width: width * 0.5 });
-      doc.text(`Moms (${vatLabel}): ${formatSekPdf(vatAmount)}`, left + width * 0.5, y, {
-        width: width * 0.5,
-        align: "right"
-      });
+      doc.text(`Belopp exkl. moms: ${formatSekPdf(vatExclAmount)}`, left, y, { width });
+      y = doc.y + 4;
+      doc.text(`Arrangörens utgående moms (${vatLabel}): ${formatSekPdf(vatAmount)}`, left, y, { width });
       y = doc.y + 4;
       doc.font("Helvetica-Bold").text(`Belopp inkl. moms: ${formatSekPdf(vatInclusiveAmount)}`, left, y, { width });
       doc.font("Helvetica");
@@ -10214,7 +10297,7 @@ app.get("/admin/payout-disbursements/:id/receipt.pdf", requireAdmin, async (req,
     }
     const [profileResult, bookingCountResult, disbursedMap] = await Promise.all([
       pool.query(
-        "SELECT organization, org_number, COALESCE(vat_exempt, false) AS vat_exempt FROM admin_user_profiles WHERE user_id = $1",
+        "SELECT organization, org_number, first_name, last_name, address, postal_code, city, COALESCE(vat_exempt, false) AS vat_exempt FROM admin_user_profiles WHERE user_id = $1",
         [row.user_id]
       ),
       pool.query(
@@ -10251,6 +10334,11 @@ app.get("/admin/payout-disbursements/:id/receipt.pdf", requireAdmin, async (req,
         profile.org_number != null && String(profile.org_number).trim() !== ""
           ? String(profile.org_number).trim()
           : "",
+      recipientAddress: formatProfileAddress(profile),
+      recipientReference: [profile.first_name, profile.last_name]
+        .map((part) => (part != null ? String(part).trim() : ""))
+        .filter(Boolean)
+        .join(" "),
       eventNames: row.event_name,
       bookingCount,
       eventDates,
@@ -10391,7 +10479,7 @@ app.get("/admin/payout-requests/:id/receipt.pdf", requireAdmin, async (req, res)
     const eventIds = Array.isArray(row.event_ids) ? row.event_ids : [];
     const [profileResult, bookingCountResult, eventDatesResult, partialRowsResult] = await Promise.all([
       pool.query(
-        "SELECT organization, org_number, COALESCE(vat_exempt, false) AS vat_exempt FROM admin_user_profiles WHERE user_id = $1",
+        "SELECT organization, org_number, first_name, last_name, address, postal_code, city, COALESCE(vat_exempt, false) AS vat_exempt FROM admin_user_profiles WHERE user_id = $1",
         [ownerId]
       ),
       eventIds.length > 0
@@ -10454,6 +10542,11 @@ app.get("/admin/payout-requests/:id/receipt.pdf", requireAdmin, async (req, res)
       receiptLabel: "Kvittonummer",
       organization: row.organization || profile.organization,
       orgNumber: orgNumberValue,
+      recipientAddress: formatProfileAddress(profile),
+      recipientReference: [profile.first_name, profile.last_name]
+        .map((part) => (part != null ? String(part).trim() : ""))
+        .filter(Boolean)
+        .join(" "),
       eventNames: row.event_names,
       bookingCount,
       eventDates,
@@ -13510,7 +13603,7 @@ app.get("/admin/bookings", requireAdmin, async (req, res) => {
     }
     const result = await pool.query(
       `SELECT b.id, b.event_id, b.name, b.email, b.city, b.phone, b.organization, b.ticket, b.terms, b.payment_status, b.pris, b.custom_fields, b.created_at, b.checked_in_at,
-        b.refunded_at, b.refund_amount, b.mollie_refund_id, b.voided_at, b.voided_by_user_id, b.discount_code,
+        b.refunded_at, b.refund_amount, b.mollie_refund_id, b.voided_at, b.voided_by_user_id, b.discount_code, b.added_manually,
         COALESCE(b.order_number,
           (SELECT po.payload->>'orderNumber' FROM payment_orders po
            WHERE po.booking_id = b.id OR b.id = ANY(COALESCE(po.booking_ids, ARRAY[]::integer[]))
@@ -13521,6 +13614,232 @@ app.get("/admin/bookings", requireAdmin, async (req, res) => {
     res.json({ ok: true, bookings: result.rows });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to load bookings" });
+  }
+});
+
+app.post("/admin/bookings/manual", requireAdmin, async (req, res) => {
+  const eventId = await ensureEventOwnership(req.body?.eventId, req.userId, res);
+  if (!eventId) return;
+
+  const body = req.body || {};
+  try {
+    const sectionsResult = await pool.query(
+      `
+        SELECT show_name, show_email, show_phone, show_city, show_organization, show_discount_code
+        FROM event_sections
+        WHERE event_id = $1
+      `,
+      [eventId]
+    );
+    const sectionRow = sectionsResult.rows[0];
+    const sections = sectionRow
+      ? {
+          showName: sectionRow.show_name !== false,
+          showEmail: sectionRow.show_email !== false,
+          showPhone: sectionRow.show_phone !== false,
+          showCity: sectionRow.show_city !== false,
+          showOrganization: sectionRow.show_organization === true,
+          showDiscountCode: sectionRow.show_discount_code !== false
+        }
+      : {
+          showName: defaultSectionVisibility.showName !== false,
+          showEmail: defaultSectionVisibility.showEmail !== false,
+          showPhone: defaultSectionVisibility.showPhone !== false,
+          showCity: defaultSectionVisibility.showCity !== false,
+          showOrganization: defaultSectionVisibility.showOrganization === true,
+          showDiscountCode: defaultSectionVisibility.showDiscountCode !== false
+        };
+
+    const firstName = sections.showName ? String(body.firstName || "").trim().slice(0, 120) : "";
+    const lastName = sections.showName ? String(body.lastName || "").trim().slice(0, 120) : "";
+    const fullName = [firstName, lastName].filter(Boolean).join(" ");
+    const email = sections.showEmail ? String(body.email || "").trim().slice(0, 200) : "";
+    const city = sections.showCity ? String(body.city || "").trim().slice(0, 120) : "";
+    const phone = sections.showPhone ? String(body.phone || "").trim().slice(0, 40) : "";
+    const organization = sections.showOrganization ? String(body.organization || "").trim().slice(0, 200) : "";
+    const discountCode = sections.showDiscountCode
+      ? String(body.discountCode || "").trim().toUpperCase().slice(0, 40)
+      : "";
+    const terms = body.terms === true;
+    const paidExternally = body.paidExternally === true;
+
+    if (!firstName) {
+      res.status(400).json({ ok: false, error: "Ange förnamn." });
+      return;
+    }
+    if (sections.showEmail) {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ ok: false, error: "Ange en giltig e-postadress." });
+        return;
+      }
+    }
+    if (sections.showCity && !city) {
+      res.status(400).json({ ok: false, error: "Ange ort." });
+      return;
+    }
+    if (sections.showPhone && !phone) {
+      res.status(400).json({ ok: false, error: "Ange telefonnummer." });
+      return;
+    }
+    if (sections.showOrganization && !organization) {
+      res.status(400).json({ ok: false, error: "Ange organisation." });
+      return;
+    }
+    if (!terms) {
+      res.status(400).json({ ok: false, error: "Godkänn villkoren." });
+      return;
+    }
+
+    const allowedFields = await loadCustomFieldsForEvent(eventId);
+    const sanitizedFields = sanitizeCustomFields(
+      Array.isArray(body.customFields) ? body.customFields : [],
+      allowedFields
+    );
+    const customValidation = validateCustomFields(sanitizedFields, allowedFields);
+    if (!customValidation.ok) {
+      res.status(400).json({ ok: false, error: customValidation.error });
+      return;
+    }
+
+    const prices = await loadPricesWithAvailability(eventId);
+    let priceName = "Anmälan";
+    let priceAmount = 0;
+    let maxQuantity = null;
+    if (prices.length > 0) {
+      const requestedId = String(body.priceId || "").trim();
+      const match = prices.find((price) => String(price.id) === requestedId && price.is_active !== false);
+      if (!match) {
+        res.status(400).json({ ok: false, error: "Välj en giltig biljett." });
+        return;
+      }
+      if (match.remaining != null && match.remaining < 1) {
+        res.status(400).json({ ok: false, error: `Biljetten "${match.name}" är slutsåld.` });
+        return;
+      }
+      priceName = match.name;
+      priceAmount = Number(match.current_amount ?? match.amount) || 0;
+      maxQuantity = match.max_quantity;
+    }
+
+    const client = await pool.connect();
+    let bookingId = null;
+    let orderNumber = "";
+    let createdAt = null;
+    try {
+      await client.query("BEGIN");
+      if (maxQuantity != null) {
+        const sold = await client.query(
+          `
+            SELECT COUNT(*)::int AS count
+            FROM bookings
+            WHERE event_id = $1
+              AND ticket = $2
+              AND voided_at IS NULL
+              AND payment_status IN ('manual', 'paid', 'external')
+          `,
+          [eventId, priceName]
+        );
+        if ((sold.rows[0]?.count || 0) >= maxQuantity) {
+          await client.query("ROLLBACK");
+          res.status(400).json({ ok: false, error: `Biljetten "${priceName}" är slutsåld.` });
+          return;
+        }
+      }
+      const inserted = await client.query(
+        `
+          INSERT INTO bookings (
+            event_id, name, last_name, email, city, phone, organization, ticket, other_info, terms,
+            payment_status, pris, custom_fields, discount_code, added_manually
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $10, $11, $12, $13, TRUE)
+          RETURNING id, created_at
+        `,
+        [
+          eventId,
+          fullName,
+          lastName,
+          email,
+          city,
+          phone,
+          organization,
+          priceName,
+          terms,
+          paidExternally ? "external" : "manual",
+          String(priceAmount),
+          JSON.stringify(sanitizedFields),
+          discountCode
+        ]
+      );
+      bookingId = inserted.rows[0].id;
+      createdAt = inserted.rows[0].created_at;
+      orderNumber = formatOrderNumber(createdAt);
+      await client.query("UPDATE bookings SET order_number = $1 WHERE id = $2", [orderNumber, bookingId]);
+      await client.query("COMMIT");
+    } catch (dbErr) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw dbErr;
+    } finally {
+      client.release();
+    }
+
+    await logEventActivity(eventId, "booking_created", {
+      orderNumber,
+      payload: {
+        bookingIds: [bookingId],
+        attendeeCount: 1,
+        names: [fullName],
+        manual: true,
+        externalPayment: paidExternally,
+        ticket: priceName
+      }
+    });
+
+    let confirmationSent = false;
+    if (email) {
+      const eventRowRes = await pool.query("SELECT name, confirmation_note FROM events WHERE id = $1", [eventId]);
+      const eventRowForEmail = eventRowRes.rows[0] || {};
+      const eventConfirmationNote =
+        eventRowForEmail.confirmation_note && String(eventRowForEmail.confirmation_note).trim()
+          ? String(eventRowForEmail.confirmation_note).trim()
+          : "";
+      const sellerInfo = await getSellerInfoForEvent(eventId);
+      const sent = await sendReceiptEmail({
+        name: fullName,
+        email,
+        eventId,
+        eventName: eventRowForEmail.name || "",
+        priceName: prices.length > 0 ? priceName : "",
+        priceAmount: prices.length > 0 ? priceAmount : null,
+        eventHasPrices: prices.length > 0,
+        createdAt,
+        sellerName: sellerInfo.name,
+        sellerOrgNumber: sellerInfo.orgNumber,
+        sellerAddress: sellerInfo.address,
+        orderNumber,
+        eventConfirmationNote,
+        customFields: sanitizedFields,
+        manualConfirmation: true
+      });
+      confirmationSent = sent?.ok === true;
+    }
+
+    const baseMessage = paidExternally
+      ? "Posten har lagts till. Beloppet ingår inte i totalen och kan inte återbetalas eller betalas ut."
+      : "Posten har lagts till manuellt.";
+    const emailMessage = !email
+      ? ""
+      : confirmationSent
+        ? ` En bekräftelse har skickats till ${email}.`
+        : " Bekräftelsen kunde inte skickas.";
+
+    res.status(201).json({
+      ok: true,
+      bookingId,
+      message: `${baseMessage}${emailMessage}`
+    });
+  } catch (error) {
+    console.error("POST manual booking error:", error);
+    res.status(500).json({ ok: false, error: "Kunde inte lägga till posten." });
   }
 });
 
@@ -14346,6 +14665,13 @@ const applyVoidedExcelRowStyles = (worksheet, voidedFlags, columnCount) => {
   });
 };
 
+const exportBookingPaymentLabel = (row) => {
+  const status = String(row?.payment_status || "").toLowerCase();
+  if (status === "external") return "Betald externt";
+  if (row?.added_manually === true && status === "manual") return "Manuell";
+  return row?.payment_status || "";
+};
+
 app.get("/admin/bookings/export", requireAdmin, async (req, res) => {
   try {
     const eventId = await ensureEventOwnership(req.query.eventId, req.userId, res);
@@ -14353,7 +14679,7 @@ app.get("/admin/bookings/export", requireAdmin, async (req, res) => {
       return;
     }
     const result = await pool.query(
-      "SELECT id, name, email, city, phone, organization, ticket, terms, payment_status, pris, discount_code, created_at FROM bookings WHERE event_id = $1 ORDER BY created_at DESC",
+      "SELECT id, name, email, city, phone, organization, ticket, terms, payment_status, pris, discount_code, created_at, added_manually FROM bookings WHERE event_id = $1 ORDER BY created_at DESC",
       [eventId]
     );
     const header = [
@@ -14378,7 +14704,7 @@ app.get("/admin/bookings/export", requireAdmin, async (req, res) => {
         row.phone,
         row.organization,
         row.terms ? "Ja" : "Nej",
-        row.payment_status || "",
+        exportBookingPaymentLabel(row),
         row.pris || "",
         row.discount_code || "",
         row.created_at ? new Date(row.created_at).toLocaleString("sv-SE") : ""
@@ -14865,7 +15191,7 @@ app.get("/admin/bookings/export.xlsx", requireAdmin, async (_req, res) => {
     );
     const customFields = customFieldsResult.rows;
     const result = await pool.query(
-      "SELECT id, name, email, city, phone, organization, ticket, terms, payment_status, pris, discount_code, custom_fields, created_at, voided_at FROM bookings WHERE event_id = $1 ORDER BY created_at DESC",
+      "SELECT id, name, email, city, phone, organization, ticket, terms, payment_status, pris, discount_code, custom_fields, created_at, voided_at, added_manually FROM bookings WHERE event_id = $1 ORDER BY created_at DESC",
       [eventId]
     );
     const customColumns = [];
@@ -14940,7 +15266,7 @@ app.get("/admin/bookings/export.xlsx", requireAdmin, async (_req, res) => {
         row.organization,
         row.ticket || "",
         row.terms ? "Ja" : "Nej",
-        row.payment_status || "",
+        exportBookingPaymentLabel(row),
         row.pris || "",
         row.discount_code || "",
         ...customColumns.map((column) => customCell(row, column)),
@@ -15008,11 +15334,13 @@ const bookingsPdfPrice = (value) => {
 const bookingsPdfPayment = (row) => {
   const refunded = parsePrisToNumber(row.refund_amount);
   const ticket = parsePrisToNumber(row.pris);
+  const status = String(row.payment_status || "").toLowerCase();
   let label;
-  if (refunded > 0.001 && ticket > 0.001 && refunded < ticket - 0.001) label = "Delåterbetald";
+  if (status === "external") label = "Betald externt";
+  else if (row.added_manually === true && status === "manual") label = "Manuell";
+  else if (refunded > 0.001 && ticket > 0.001 && refunded < ticket - 0.001) label = "Delåterbetald";
   else if (refunded > 0.001) label = "Återbetald";
   else {
-    const status = String(row.payment_status || "").toLowerCase();
     const labels = {
       paid: "Betald",
       refunded: "Återbetald",
@@ -15250,7 +15578,7 @@ app.get("/admin/bookings/export.pdf", requireAdmin, async (req, res) => {
     const bookingsResult = await pool.query(
       `
         SELECT name, email, city, phone, organization, ticket, terms, payment_status, pris,
-               discount_code, order_number, checked_in_at, created_at, custom_fields, voided_at, refund_amount
+               discount_code, order_number, checked_in_at, created_at, custom_fields, voided_at, refund_amount, added_manually
         FROM bookings
         WHERE event_id = $1
       `,
@@ -15979,7 +16307,7 @@ async function loadEventAnalytics(eventId, query) {
           FROM bookings
           WHERE event_id = $1
             AND voided_at IS NULL
-            AND LOWER(payment_status) IN ('paid', 'manual')
+            AND LOWER(payment_status) IN ('paid', 'manual', 'external')
           GROUP BY 1
           ORDER BY count DESC, name ASC
         `,
@@ -15993,7 +16321,7 @@ async function loadEventAnalytics(eventId, query) {
           FROM bookings
           WHERE event_id = $1
             AND voided_at IS NULL
-            AND LOWER(payment_status) IN ('paid', 'manual')
+            AND LOWER(payment_status) IN ('paid', 'manual', 'external')
         `,
         [eventId]
       ),
@@ -16896,7 +17224,8 @@ const ensureBookingsTable = async () => {
       ADD COLUMN IF NOT EXISTS mollie_refund_id TEXT,
       ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS voided_by_user_id INTEGER,
-      ADD COLUMN IF NOT EXISTS discount_code TEXT NOT NULL DEFAULT ''
+      ADD COLUMN IF NOT EXISTS discount_code TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS added_manually BOOLEAN NOT NULL DEFAULT FALSE
   `);
 
   await pool.query(`

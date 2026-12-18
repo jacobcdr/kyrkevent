@@ -1372,6 +1372,369 @@ function RadioChoiceGroup({ label, options, name, value, onChange, disabled, req
   );
 }
 
+function ManualBookingModal({
+  open,
+  saving,
+  error,
+  form,
+  setForm,
+  visibility,
+  fieldOrder,
+  customFields,
+  tickets,
+  onClose,
+  onSubmit
+}) {
+  if (!open) return null;
+  const show = (key) => visibility?.[key] !== false;
+  const setField = (name, value) => setForm((prev) => ({ ...prev, [name]: value }));
+  const setCustom = (id, value) =>
+    setForm((prev) => ({
+      ...prev,
+      custom: { ...(prev.custom || {}), [String(id)]: value }
+    }));
+  const baseOrder = (Array.isArray(fieldOrder) ? fieldOrder : []).filter((key) =>
+    ["name", "email", "city", "phone", "organization", "discountCode"].includes(key)
+  );
+  const orderedBase = baseOrder.length
+    ? baseOrder
+    : ["name", "email", "city", "phone", "organization", "discountCode"];
+  const customRows = buildCustomFieldRows(fieldOrder, customFields);
+  const activeTickets = (Array.isArray(tickets) ? tickets : []).filter((price) => price.is_active !== false);
+
+  const renderCustom = (field) => {
+    if (!field || field.is_visible === false) return null;
+    if (field.field_type === "linebreak") {
+      return <div className="form-linebreak" aria-hidden="true" />;
+    }
+    if (field.field_type === "paragraph") {
+      return (
+        <div className="form-static-text">
+          {(field.label || "").split("\n").map((line, idx) => (
+            <p key={idx} style={{ margin: idx === 0 ? 0 : "0.5rem 0 0" }}>
+              {line}
+            </p>
+          ))}
+        </div>
+      );
+    }
+    const value = form.custom?.[String(field.id)];
+    if (field.field_type === "checkbox") {
+      return (
+        <label className="field checkbox-field">
+          <span className="field-label">{field.label}</span>
+          <input
+            type="checkbox"
+            checked={value === true}
+            onChange={(event) => setCustom(field.id, event.target.checked)}
+            required={field.is_required}
+            disabled={saving}
+          />
+        </label>
+      );
+    }
+    if (field.field_type === "checkbox_multi") {
+      return (
+        <CheckboxChoiceGroup
+          label={field.label}
+          options={field.options}
+          maxChoices={field.max_choices}
+          minChoices={field.min_choices}
+          value={value}
+          disabled={saving}
+          onChange={(next) => setCustom(field.id, next)}
+        />
+      );
+    }
+    if (field.field_type === "radio") {
+      return (
+        <RadioChoiceGroup
+          label={field.label}
+          options={field.options}
+          name={`manual-custom-radio-${field.id}`}
+          value={value ?? ""}
+          required={field.is_required}
+          disabled={saving}
+          onChange={(next) => setCustom(field.id, next)}
+        />
+      );
+    }
+    if (field.field_type === "select") {
+      const options = Array.isArray(field.options) ? field.options : [];
+      return (
+        <label className="field">
+          <span className="field-label">{field.label}</span>
+          <select
+            value={value ?? ""}
+            onChange={(event) => setCustom(field.id, event.target.value)}
+            required={field.is_required}
+            disabled={saving}
+          >
+            <option value="">{field.is_required ? "Välj..." : "Inget valt"}</option>
+            {options.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+      );
+    }
+    if (field.field_type === "textarea") {
+      const textValue = String(value ?? "");
+      const limit = customFieldTextLimit("textarea");
+      return (
+        <label className="field">
+          <span className="field-label">{field.label}</span>
+          <textarea
+            rows="3"
+            maxLength={limit}
+            value={textValue}
+            onChange={(event) => setCustom(field.id, event.target.value)}
+            required={field.is_required}
+            disabled={saving}
+          />
+          <span className="field-char-count">
+            {textValue.length}/{limit}
+          </span>
+        </label>
+      );
+    }
+    const textValue = String(value ?? "");
+    const limit = customFieldTextLimit("text");
+    return (
+      <label className="field">
+        <span className="field-label">{field.label}</span>
+        <input
+          type="text"
+          maxLength={limit}
+          value={textValue}
+          onChange={(event) => setCustom(field.id, event.target.value)}
+          required={field.is_required}
+          disabled={saving}
+        />
+        <span className="field-char-count">
+          {textValue.length}/{limit}
+        </span>
+      </label>
+    );
+  };
+
+  return (
+    <div className="modal-overlay" onClick={() => !saving && onClose()}>
+      <div
+        className="modal manual-booking-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-booking-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="modal-header">
+          <h3 id="manual-booking-title">Lägg till manuellt</h3>
+          <button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="Stäng">
+            ✕
+          </button>
+        </div>
+        <form
+          className="manual-booking-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!saving) onSubmit();
+          }}
+        >
+          <div className="modal-body">
+            <p className="muted manual-booking-intro">
+              Posten markeras som manuellt tillagd. Samma fält som i anmälningsformuläret används. En bekräftelse
+              skickas till e-postadressen. Det är inte ett kvitto, och kvitto ges separat av arrangören.
+            </p>
+            {orderedBase.map((key) => {
+              if (key === "name" && show("showName")) {
+                return (
+                  <div className="form-name-row" key="name">
+                    <label className="field">
+                      <span className="field-label">Förnamn</span>
+                      <input
+                        type="text"
+                        value={form.firstName}
+                        onChange={(event) => setField("firstName", event.target.value)}
+                        required
+                        disabled={saving}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Efternamn</span>
+                      <input
+                        type="text"
+                        value={form.lastName}
+                        onChange={(event) => setField("lastName", event.target.value)}
+                        disabled={saving}
+                      />
+                    </label>
+                  </div>
+                );
+              }
+              if (key === "email" && show("showEmail")) {
+                return (
+                  <label className="field" key="email">
+                    <span className="field-label">Email</span>
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={(event) => setField("email", event.target.value)}
+                      required
+                      disabled={saving}
+                    />
+                  </label>
+                );
+              }
+              if (key === "city" && show("showCity")) {
+                return (
+                  <label className="field" key="city">
+                    <span className="field-label">Ort</span>
+                    <input
+                      type="text"
+                      value={form.city}
+                      onChange={(event) => setField("city", event.target.value)}
+                      required
+                      disabled={saving}
+                    />
+                  </label>
+                );
+              }
+              if (key === "phone" && show("showPhone")) {
+                return (
+                  <label className="field" key="phone">
+                    <span className="field-label">Telnr</span>
+                    <input
+                      type="tel"
+                      value={form.phone}
+                      onChange={(event) => setField("phone", event.target.value)}
+                      required
+                      disabled={saving}
+                    />
+                  </label>
+                );
+              }
+              if (key === "organization" && show("showOrganization")) {
+                return (
+                  <label className="field" key="organization">
+                    <span className="field-label">Organisation</span>
+                    <input
+                      type="text"
+                      value={form.organization}
+                      onChange={(event) => setField("organization", event.target.value)}
+                      required
+                      disabled={saving}
+                    />
+                  </label>
+                );
+              }
+              if (key === "discountCode" && show("showDiscountCode") && activeTickets.length > 0) {
+                return (
+                  <label className="field" key="discountCode">
+                    <span className="field-label">Rabattkod</span>
+                    <input
+                      type="text"
+                      value={form.discountCode}
+                      onChange={(event) => setField("discountCode", event.target.value)}
+                      placeholder="Valfritt"
+                      disabled={saving}
+                    />
+                    <span className="field-char-count">Sparas på posten. Ändrar inte beloppet.</span>
+                  </label>
+                );
+              }
+              return null;
+            })}
+            {customRows.map((row) => {
+              const visibleSlots = row.slots.filter((slot) => slot.field && slot.field.is_visible !== false);
+              if (visibleSlots.length === 0) return null;
+              return (
+                <div className="form-layout-block" key={row.slots.map((slot) => slot.id).join("-")}>
+                  <div className={`form-layout-row${row.full ? " form-layout-row--full" : ""}`}>
+                    {row.slots.map((slot) => (
+                      <div key={slot.id} className="form-layout-slot">
+                        {renderCustom(slot.field)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            <label className="field checkbox-field">
+              <span className="field-label">Godkänner villkor och hantering</span>
+              <input
+                type="checkbox"
+                checked={form.terms === true}
+                onChange={(event) => setField("terms", event.target.checked)}
+                required
+                disabled={saving}
+              />
+            </label>
+            {activeTickets.length > 0 ? (
+              <fieldset className="manual-booking-tickets">
+                <legend className="field-label">Biljett</legend>
+                {activeTickets.map((price) => {
+                  const soldOut = price.remaining === 0;
+                  const selected = String(form.priceId) === String(price.id);
+                  const amount = payableTicketAmount(price);
+                  return (
+                    <label
+                      key={price.id}
+                      className={`manual-booking-ticket${selected ? " is-selected" : ""}${soldOut ? " is-disabled" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="manual-booking-ticket"
+                        checked={selected}
+                        disabled={soldOut || saving}
+                        onChange={() => setField("priceId", String(price.id))}
+                        required
+                      />
+                      <span>
+                        <strong>{price.name}</strong>
+                        <span className="muted"> {amount.toLocaleString("sv-SE")} kr</span>
+                        {soldOut ? <span className="muted"> · Slutsåld</span> : null}
+                        {!soldOut && price.sales_open === false ? (
+                          <span className="muted"> · Försäljning stängd, kan läggas till ändå</span>
+                        ) : null}
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            ) : (
+              <p className="muted">Eventet har inga biljetttyper. Posten sparas som anmälan.</p>
+            )}
+            <label className="field checkbox-field">
+              <span className="field-label">Betald via annat system</span>
+              <input
+                type="checkbox"
+                checked={form.paidExternally === true}
+                onChange={(event) => setField("paidExternally", event.target.checked)}
+                disabled={saving}
+              />
+            </label>
+            <p className="muted manual-booking-pay-note">
+              Kryssa i om beloppet redan är betalt någon annanstans. Det visas då i listan men räknas inte med i
+              totalen, kan inte återbetalas här och betalas inte ut till arrangören.
+            </p>
+            {error ? <p className="field-hint field-hint-error">{error}</p> : null}
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="button button-outline" onClick={onClose} disabled={saving}>
+              Avbryt
+            </button>
+            <button type="submit" className="button" disabled={saving}>
+              {saving ? "Sparar…" : "Lägg till"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function ChoiceColumnFilter({ field, rules, open, onToggle, onCycle, onClear, menuRef }) {
   const options = Array.isArray(field.options) ? field.options.filter(Boolean) : [];
   if (field.field_type !== "checkbox_multi" || options.length === 0) return null;
@@ -1500,6 +1863,98 @@ function FormFieldTypeIcon({ type }) {
     <svg {...common}>
       <path d="M6 7h12M6 12h8" strokeLinecap="round" />
       <rect x="4" y="15" width="16" height="4" rx="1" />
+    </svg>
+  );
+}
+
+function BookingInfoGlyph({ name }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 2,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true
+  };
+  if (name === "receipt") {
+    return (
+      <svg {...common}>
+        <path d="M6 2.75h12a1 1 0 0 1 1 1v17.1l-2.1-1.15-2.1 1.15-2.1-1.15-2.1 1.15-2.1-1.15-2.5 1.35V3.75a1 1 0 0 1 1-1z" />
+        <line x1="8.5" y1="7.5" x2="15.5" y2="7.5" />
+        <line x1="8.5" y1="11" x2="15.5" y2="11" />
+        <line x1="8.5" y1="14.5" x2="13" y2="14.5" />
+      </svg>
+    );
+  }
+  if (name === "refund") {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+        <text x="12.5" y="15.5" fontSize="8.5" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none">kr</text>
+      </svg>
+    );
+  }
+  if (name === "void") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="10" />
+        <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+      </svg>
+    );
+  }
+  if (name === "undo") {
+    return (
+      <svg {...common}>
+        <polyline points="9 14 4 9 9 4" />
+        <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+      </svg>
+    );
+  }
+  if (name === "lock") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </svg>
+    );
+  }
+  if (name === "manual") {
+    return (
+      <svg {...common}>
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <line x1="19" y1="8" x2="19" y2="14" />
+        <line x1="22" y1="11" x2="16" y2="11" />
+      </svg>
+    );
+  }
+  if (name === "summary") {
+    return (
+      <svg {...common}>
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    );
+  }
+  if (name === "revenue") {
+    return (
+      <svg {...common}>
+        <ellipse cx="12" cy="6" rx="8" ry="3" />
+        <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6" />
+        <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+      <line x1="7" y1="7" x2="7.01" y2="7" />
     </svg>
   );
 }
@@ -2310,6 +2765,12 @@ function organizationOptionLabel(row) {
   const person = [row?.firstName, row?.lastName].filter(Boolean).join(" ").trim();
   if (name && person) return `${name} (${person})`;
   return name || person || String(row?.username || "").trim() || "Namnlös organisation";
+}
+
+function isEventActiveToday(item) {
+  const end = String(item?.event_end_date || item?.event_start_date || "").slice(0, 10);
+  if (!end) return true;
+  return end >= formatLocalDateInput(new Date());
 }
 
 function eventMatchesDateFilter(item, filterFrom, filterTo) {
@@ -3389,6 +3850,7 @@ const PaymentStatusPage = () => {
       label: "Biljett",
       net: ticketNet,
       vatAmount: ticketVat,
+      vatRatePercent: vatExempt ? 0 : vatRatePercent,
       total: ticketTotal
     });
   }
@@ -3397,6 +3859,7 @@ const PaymentStatusPage = () => {
       label: "Serviceavgift",
       net: serviceFeeNet,
       vatAmount: serviceFeeVat,
+      vatRatePercent: SERVICE_FEE_VAT_RATE_PERCENT,
       total: serviceFee
     });
   }
@@ -3541,19 +4004,13 @@ const PaymentStatusPage = () => {
                       <strong>Online</strong>
                     </div>
                     <div className="receipt-row">
-                      <span>Säljare</span>
+                      <span>Säljare/Arrangör</span>
                       <strong>{summary.sellerName || "–"}</strong>
                     </div>
                     {summary.sellerOrgNumber ? (
                       <div className="receipt-row">
                         <span>Organisationsnummer</span>
                         <strong>{summary.sellerOrgNumber}</strong>
-                      </div>
-                    ) : null}
-                    {summary.sellerAddress ? (
-                      <div className="receipt-row">
-                        <span>Adress</span>
-                        <strong>{summary.sellerAddress}</strong>
                       </div>
                     ) : null}
                     {summary.ticket ? (
@@ -3583,7 +4040,10 @@ const PaymentStatusPage = () => {
                           <tr key={row.label}>
                             <th scope="row">{row.label}</th>
                             <td>{formatSek(row.net)}</td>
-                            <td>{formatSek(row.vatAmount)}</td>
+                            <td>
+                              {formatSek(row.vatAmount)}
+                              {typeof row.vatRatePercent === "number" ? ` (${row.vatRatePercent} %)` : ""}
+                            </td>
                             <td>{formatSek(row.total)}</td>
                           </tr>
                         ))}
@@ -3608,12 +4068,6 @@ const PaymentStatusPage = () => {
                       <div className="receipt-issuer-note-row">
                         <span>Organisationsnummer</span>
                         <em>{summary.issuerOrgNumber}</em>
-                      </div>
-                    ) : null}
-                    {summary.issuerAddress ? (
-                      <div className="receipt-issuer-note-row">
-                        <span>Adress</span>
-                        <em>{summary.issuerAddress}</em>
                       </div>
                     ) : null}
                   </div>
@@ -4470,6 +4924,7 @@ const AdminPage = () => {
   });
   const [eventVatRateInput, setEventVatRateInput] = useState(25);
   const [eventVatRateSaving, setEventVatRateSaving] = useState(false);
+  const [vatRateConfirmOpen, setVatRateConfirmOpen] = useState(false);
   const [eventLoading, setEventLoading] = useState(false);
   const [eventListFrom, setEventListFrom] = useState(defaultEventListFromDate);
   const [eventListTo, setEventListTo] = useState("");
@@ -4543,6 +4998,22 @@ const AdminPage = () => {
   const [voidSubmitting, setVoidSubmitting] = useState(false);
   const [receiptModal, setReceiptModal] = useState(null);
   const [bookingsInfoModalOpen, setBookingsInfoModalOpen] = useState(false);
+  const [manualBookingOpen, setManualBookingOpen] = useState(false);
+  const [manualBookingSaving, setManualBookingSaving] = useState(false);
+  const [manualBookingError, setManualBookingError] = useState("");
+  const [manualBookingForm, setManualBookingForm] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    city: "",
+    phone: "",
+    organization: "",
+    discountCode: "",
+    terms: false,
+    priceId: "",
+    paidExternally: false,
+    custom: {}
+  });
   const [sort, setSort] = useState({ key: "created_at", dir: "desc" });
   const [error, setError] = useState("");
   const [toastMessage, setToastMessage] = useState("");
@@ -4856,6 +5327,7 @@ const AdminPage = () => {
     setEventConfirmationNoteInput(rawNote != null ? String(rawNote) : "");
   }, [selectedEvent?.confirmation_note, selectedEventId]);
   useEffect(() => {
+    setVatRateConfirmOpen(false);
     if (!selectedEvent) {
       setEventVatRateInput(25);
       return;
@@ -4863,6 +5335,41 @@ const AdminPage = () => {
     const n = Number(selectedEvent.vat_rate_percent);
     setEventVatRateInput([6, 12, 25].includes(n) ? n : 25);
   }, [selectedEventId, selectedEvent?.vat_rate_percent]);
+  const savedEventVatRate = (() => {
+    const n = Number(selectedEvent?.vat_rate_percent);
+    return [6, 12, 25].includes(n) ? n : 25;
+  })();
+  const saveEventVatRate = async () => {
+    if (!token || !selectedEventId) return;
+    setVatRateConfirmOpen(false);
+    setEventVatRateSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          theme: selectedEvent?.theme || "default",
+          vatRatePercent: eventVatRateInput
+        })
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Kunde inte spara momssats.");
+      }
+      const data = await response.json();
+      if (data?.event) {
+        applySavedEvent(data.event);
+      }
+      setStatusMessage("Momssats sparad.");
+    } catch (err) {
+      setStatusMessage(err?.message || "Kunde inte spara momssats.");
+    } finally {
+      setEventVatRateSaving(false);
+    }
+  };
   useEffect(() => {
     setEventSettingsTab("general");
     setFrontpageTab("order");
@@ -4961,6 +5468,7 @@ const AdminPage = () => {
     bgNumber: "",
     vatExempt: false
   });
+  const activeEventCount = events.filter((item) => isEventActiveToday(item)).length;
   const profileShowsVatRate = isAssistingOrganizationEvent
     ? assistOwnerVatExempt !== true
     : isSharedWithMeEvent
@@ -4981,6 +5489,7 @@ const AdminPage = () => {
     confirmPassword: ""
   });
   const [profileLoading, setProfileLoading] = useState(false);
+  const [vatExemptConfirmNext, setVatExemptConfirmNext] = useState(null);
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [companyLookupLoading, setCompanyLookupLoading] = useState(false);
   const [companyLookupError, setCompanyLookupError] = useState("");
@@ -10098,6 +10607,8 @@ const AdminPage = () => {
       booking.discount_code,
       booking.pris,
       booking.payment_status,
+      booking.added_manually ? "manuell tillagd manuellt" : "",
+      String(booking.payment_status || "").toLowerCase() === "external" ? "betald externt" : "",
       booking.created_at ? new Date(booking.created_at).toLocaleString("sv-SE") : "",
       customValues
     ]
@@ -10246,6 +10757,7 @@ const AdminPage = () => {
     if (refundState === "full") return "pending";
     const s = String(status || "").toLowerCase();
     if (s === "paid") return "ok";
+    if (s === "external") return "external";
     if (s === "refunded") return "pending";
     if (s === "pending" || s === "open") return "pending";
     if (s === "canceled" || s === "cancelled" || s === "expired" || s === "failed") return "error";
@@ -10257,6 +10769,7 @@ const AdminPage = () => {
   };
   const getBookingNetTicketRevenue = (booking) => {
     const status = String(booking?.payment_status || "").toLowerCase();
+    if (booking?.added_manually || status === "external") return 0;
     if (status !== "paid" && status !== "refunded") return 0;
     const ticket = getBookingTicketPrice(booking);
     if (ticket < 0.01) return 0;
@@ -10276,16 +10789,22 @@ const AdminPage = () => {
     if (isBookingVoidedForSummary(booking)) return false;
     return getBookingNetTicketRevenue(booking) > 0.001;
   };
+  const isBookingExternalForSummary = (booking) => {
+    if (isBookingVoidedForSummary(booking)) return false;
+    return String(booking?.payment_status || "").toLowerCase() === "external";
+  };
   const isBookingFreeForSummary = (booking) => {
     if (isBookingVoidedForSummary(booking)) return false;
     if (isBookingPayingForSummary(booking)) return false;
+    if (isBookingExternalForSummary(booking)) return false;
+    if (booking?.added_manually) return getBookingTicketPrice(booking) < 0.01;
     if (!isBookingConfirmedForSummary(booking)) return false;
     return getBookingTicketPrice(booking) < 0.01 || isBookingFullyRefundedForSummary(booking);
   };
   const canRefundBooking = (booking) => {
-    if (booking?.voided_at) return false;
+    if (booking?.voided_at || booking?.added_manually) return false;
     const status = String(booking?.payment_status || "").toLowerCase();
-    if (status !== "paid") return false;
+    if (status === "external" || status !== "paid") return false;
     if (getBookingRefundAmount(booking) > 0.001) return false;
     const ticket = parsePriceFromText(booking?.pris);
     return ticket != null && ticket > 0.001;
@@ -10305,7 +10824,8 @@ const AdminPage = () => {
       cancelled: "Avbruten",
       expired: "Utgången",
       failed: "Misslyckad",
-      manual: "Gratis/manuell"
+      manual: booking?.added_manually && getBookingTicketPrice(booking) >= 0.01 ? "Ej betald" : "Gratis/manuell",
+      external: "Betald externt"
     };
     return labels[s] || (status || "–");
   };
@@ -10314,16 +10834,21 @@ const AdminPage = () => {
     const voided = !!booking?.voided_at;
     const refundAmt = getBookingRefundAmount(booking);
     const badges = [];
+    const paymentStatus = String(booking?.payment_status || "").toLowerCase();
     badges.push({
       label: getPaymentStatusLabel(booking?.payment_status, booking),
       variant: getPaymentStatusVariant(booking?.payment_status, booking),
       title:
-        refundAmt > 0
-          ? `${refundAmt.toLocaleString("sv-SE", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2
-            })} SEK återbetalt`
-          : undefined
+        paymentStatus === "external"
+          ? "Betald via annat system. Beloppet ingår inte i totalen, kan inte återbetalas och betalas inte ut."
+          : refundAmt > 0
+            ? `${refundAmt.toLocaleString("sv-SE", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              })} SEK återbetalt`
+            : booking?.added_manually
+              ? "Tillagd manuellt"
+              : undefined
     });
     if (voided) {
       badges.push({
@@ -10516,12 +11041,106 @@ const AdminPage = () => {
     }
   };
 
+  const openManualBooking = () => {
+    const available = pricesAdmin.filter((price) => price.is_active !== false && price.remaining !== 0);
+    setManualBookingForm({
+      firstName: "",
+      lastName: "",
+      email: "",
+      city: "",
+      phone: "",
+      organization: "",
+      discountCode: "",
+      terms: false,
+      priceId: available.length === 1 ? String(available[0].id) : "",
+      paidExternally: false,
+      custom: {}
+    });
+    setManualBookingError("");
+    setManualBookingOpen(true);
+  };
+
+  const submitManualBooking = async () => {
+    if (!token || !selectedEventId || manualBookingSaving) return;
+    const activeTickets = pricesAdmin.filter((price) => price.is_active !== false);
+    if (activeTickets.length > 0 && !manualBookingForm.priceId) {
+      setManualBookingError("Välj en biljett.");
+      return;
+    }
+    const chosen = activeTickets.find((price) => String(price.id) === String(manualBookingForm.priceId));
+    if (chosen && chosen.remaining === 0) {
+      setManualBookingError(`Biljetten "${chosen.name}" är slutsåld.`);
+      return;
+    }
+    if (manualBookingForm.terms !== true) {
+      setManualBookingError("Godkänn villkoren.");
+      return;
+    }
+    const customFields = customFieldsAdmin
+      .filter(
+        (field) =>
+          field.is_visible !== false &&
+          field.field_type !== "paragraph" &&
+          field.field_type !== "linebreak"
+      )
+      .map((field) => {
+        const stored = manualBookingForm.custom?.[String(field.id)];
+        if (field.field_type === "checkbox") return { id: field.id, value: stored === true };
+        if (field.field_type === "checkbox_multi") return { id: field.id, value: Array.isArray(stored) ? stored : [] };
+        return { id: field.id, value: stored ?? "" };
+      });
+    setManualBookingSaving(true);
+    setManualBookingError("");
+    try {
+      const response = await fetch(`${API_BASE}/admin/bookings/manual`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          eventId: Number(selectedEventId),
+          firstName: manualBookingForm.firstName,
+          lastName: manualBookingForm.lastName,
+          email: manualBookingForm.email,
+          city: manualBookingForm.city,
+          phone: manualBookingForm.phone,
+          organization: manualBookingForm.organization,
+          discountCode: manualBookingForm.discountCode,
+          terms: manualBookingForm.terms === true,
+          priceId: manualBookingForm.priceId,
+          paidExternally: manualBookingForm.paidExternally === true,
+          customFields
+        })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Kunde inte lägga till posten.");
+      }
+      setManualBookingOpen(false);
+      showToast(data.message || "Posten har lagts till manuellt.");
+      await loadAdminBookings(token, selectedEventId);
+      await loadAdminPrices(token, selectedEventId).catch(() => {});
+    } catch (err) {
+      setManualBookingError(err?.message || "Kunde inte lägga till posten.");
+    } finally {
+      setManualBookingSaving(false);
+    }
+  };
+
   const bookingsWithRevenue = bookings.filter((booking) => getBookingNetTicketRevenue(booking) > 0.001);
   const paidCount = bookings.filter(isBookingPayingForSummary).length;
   const freeCount = bookings.filter(isBookingFreeForSummary).length;
-  const totalBookingCount = bookings.filter(
-    (booking) => isBookingPayingForSummary(booking) || isBookingFreeForSummary(booking)
-  ).length;
+  const externalPaidCount = bookings.filter(isBookingExternalForSummary).length;
+  const manualPaidCount = bookings.filter((booking) => {
+    if (!booking?.added_manually || booking?.voided_at) return false;
+    return getBookingTicketPrice(booking) > 0.001;
+  }).length;
+  const manualNonExternalPaidCount = bookings.filter((booking) => {
+    if (!booking?.added_manually || booking?.voided_at || isBookingExternalForSummary(booking)) return false;
+    return getBookingTicketPrice(booking) > 0.001;
+  }).length;
+  const totalBookingCount = paidCount + freeCount + externalPaidCount + manualNonExternalPaidCount;
   const paidTotal = bookingsWithRevenue.reduce(
     (sum, booking) => sum + getBookingNetTicketRevenue(booking),
     0
@@ -10530,6 +11149,17 @@ const AdminPage = () => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   });
+  const manualPaymentsTotal = bookings.reduce((sum, booking) => {
+    if (!booking?.added_manually || booking?.voided_at) return sum;
+    return sum + getBookingTicketPrice(booking);
+  }, 0);
+  const manualPaymentsText =
+    manualPaymentsTotal > 0.001
+      ? manualPaymentsTotal.toLocaleString("sv-SE", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })
+      : null;
   const bookingsVatRateLabel = profileShowsVatRate
     ? (() => {
         const n = Number(selectedEvent?.vat_rate_percent);
@@ -14723,7 +15353,14 @@ const AdminPage = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {myPayoutDisbursements.map((r) => (
+                      {[...myPayoutDisbursements, ...myPayoutRequests.filter((r) => r.status === "betald")]
+                        .sort((a, b) => {
+                          const aTime = a.requestedAt ? new Date(a.requestedAt).getTime() : 0;
+                          const bTime = b.requestedAt ? new Date(b.requestedAt).getTime() : 0;
+                          return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+                        })
+                        .map((r) =>
+                          r.kind === "partial" ? (
                         <tr key={`partial-${r.id}`}>
                           <td>
                             <span className="payout-status-badge payout-status-badge-partial">Delutbetald</span>
@@ -14781,10 +15418,7 @@ const AdminPage = () => {
                             </button>
                           </td>
                         </tr>
-                      ))}
-                      {myPayoutRequests
-                        .filter((r) => r.status === "betald")
-                        .map((r) => (
+                          ) : (
                           <tr key={`request-${r.id}`}>
                             <td>
                               <span className="payout-status-badge-utbetald">Utbetald</span>
@@ -14842,7 +15476,8 @@ const AdminPage = () => {
                               </button>
                             </td>
                           </tr>
-                        ))}
+                          )
+                        )}
                     </tbody>
                   </table>
                 </div>
@@ -15040,7 +15675,9 @@ const AdminPage = () => {
                       type="radio"
                       name="vatExempt"
                       checked={profileForm.vatExempt !== true}
-                      onChange={() => setProfileForm((prev) => ({ ...prev, vatExempt: false }))}
+                      onChange={() => {
+                        if (profileForm.vatExempt === true) setVatExemptConfirmNext(false);
+                      }}
                     />
                     <span>Verksamhet med moms (ej momsbefriad)</span>
                   </label>
@@ -15049,11 +15686,70 @@ const AdminPage = () => {
                       type="radio"
                       name="vatExempt"
                       checked={profileForm.vatExempt === true}
-                      onChange={() => setProfileForm((prev) => ({ ...prev, vatExempt: true }))}
+                      onChange={() => {
+                        if (profileForm.vatExempt !== true) setVatExemptConfirmNext(true);
+                      }}
                     />
                     <span>Momsbefriad verksamhet</span>
                   </label>
                 </fieldset>
+                {vatExemptConfirmNext !== null ? (
+                  <div
+                    className="toaster-overlay"
+                    onClick={() => setVatExemptConfirmNext(null)}
+                  >
+                    <div
+                      className="toaster toaster-confirm"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="vat-exempt-confirm-title"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <h3 id="vat-exempt-confirm-title" className="toaster-title">
+                        Ändra moms
+                      </h3>
+                      <p className="toaster-message">
+                        Du ändrar till{" "}
+                        {vatExemptConfirmNext
+                          ? "momsbefriad verksamhet"
+                          : "verksamhet med moms"}
+                        . Bekräfta att du är säker på om din organisation ska redovisa moms eller inte. Det påverkar
+                        hur moms redovisas på kvitton till deltagare och på utbetalningar till organisationen.
+                        {events.length > 0
+                          ? " Det påverkar även event som redan finns. Biljetternas kvitto och momssatsen kan ändras."
+                          : ""}{" "}
+                        Valet sparas när du sparar profilen.
+                      </p>
+                      {events.length > 0 ? (
+                        <p className="toaster-active-events">
+                          {activeEventCount === 1
+                            ? "Du har 1 aktivt event."
+                            : `Du har ${activeEventCount} aktiva event.`}
+                        </p>
+                      ) : null}
+                      <div className="toaster-actions">
+                        <button
+                          type="button"
+                          className="button button-outline"
+                          onClick={() => setVatExemptConfirmNext(null)}
+                        >
+                          Avbryt
+                        </button>
+                        <button
+                          type="button"
+                          className="button"
+                          onClick={() => {
+                            const next = vatExemptConfirmNext;
+                            setProfileForm((prev) => ({ ...prev, vatExempt: next === true }));
+                            setVatExemptConfirmNext(null);
+                          }}
+                        >
+                          Bekräfta
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
               </div>
               <label className="field">
                 <span className="field-label">Adress</span>
@@ -16714,6 +17410,8 @@ const AdminPage = () => {
                 freeCount={freeCount}
                 totalCount={totalBookingCount}
                 revenueText={paidTotalText}
+                manualPaidCount={manualPaidCount > 0 ? manualPaidCount : null}
+                manualRevenueText={manualPaymentsText}
                 vatLabel={bookingsVatRateLabel}
                 pageViews={adminEventViews}
                 onMoreClick={() => {
@@ -16772,6 +17470,13 @@ const AdminPage = () => {
                   onClick={() => setBookingColumnModalOpen(true)}
                 >
                   Visa/dölj kolumner
+                </button>
+                <button
+                  className="button button-outline"
+                  type="button"
+                  onClick={openManualBooking}
+                >
+                  + Lägg till manuellt
                 </button>
               </div>
               <div className="table-wrap admin-table-wide">
@@ -17003,7 +17708,15 @@ const AdminPage = () => {
                       </tr>
                     ) : (
                     pagedBookings.map((booking) => (
-                        <tr key={booking.id} className={booking.voided_at ? "admin-booking-row-voided" : ""}>
+                        <tr
+                          key={booking.id}
+                          className={[
+                            booking.voided_at ? "admin-booking-row-voided" : "",
+                            booking.added_manually ? "admin-booking-row-manual" : ""
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                        >
                           {bookingColumnVisibility.name ? <td>{booking.name}</td> : null}
                           {bookingColumnVisibility.email ? <td>{booking.email}</td> : null}
                           {bookingColumnVisibility.city ? <td>{booking.city}</td> : null}
@@ -17071,6 +17784,16 @@ const AdminPage = () => {
                           )}
                           <td className="admin-booking-void-cell">
                             <div className="admin-booking-action-icons">
+                              {booking.added_manually ? (
+                                <span
+                                  className="admin-booking-manual-mark"
+                                  title="Tillagd manuellt. Ett belopp som är betalt via annat system ingår inte i totalen."
+                                  aria-label="Tillagd manuellt"
+                                >
+                                  <BookingInfoGlyph name="manual" />
+                                </span>
+                              ) : null}
+                              {booking.added_manually ? null : (
                               <button
                                 type="button"
                                 className="admin-booking-receipt-button"
@@ -17085,6 +17808,7 @@ const AdminPage = () => {
                                   <line x1="8.5" y1="14.5" x2="13" y2="14.5" />
                                 </svg>
                               </button>
+                              )}
                               {booking.voided_at ? (
                                 <button
                                   type="button"
@@ -17174,79 +17898,173 @@ const AdminPage = () => {
                     <section>
                       <h4>Status i listan</h4>
                       <ul>
-                        <li>
-                          <strong>Betald</strong> – biljetten är betald via Mollie och räknas med i intäkter och
-                          utbetalningar.
+                        <li className="admin-bookings-info-item">
+                          <span className="status-pill admin-booking-payment-pill status-payment-ok admin-bookings-info-pill">
+                            Betald
+                          </span>
+                          <span>
+                            Biljetten är betald Online och räknas med i intäkter och utbetalningar.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Delåterbetald</strong> – en del av biljettpriset har återbetalats. Det återbetalda
-                          beloppet dras av i intäkter och utbetalningar.
+                        <li className="admin-bookings-info-item">
+                          <span className="status-pill admin-booking-payment-pill status-payment-partial admin-bookings-info-pill">
+                            Delåterbetald
+                          </span>
+                          <span>
+                            En del av biljettpriset har återbetalats. Det återbetalda beloppet dras av i intäkter
+                            och utbetalningar.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Återbetald</strong> – hela biljettpriset har återbetalats och räknas inte längre med
-                          i intäkter eller utbetalningar.
+                        <li className="admin-bookings-info-item">
+                          <span className="status-pill admin-booking-payment-pill status-payment-pending admin-bookings-info-pill">
+                            Återbetald
+                          </span>
+                          <span>
+                            Hela biljettpriset har återbetalats och räknas inte längre med i intäkter eller
+                            utbetalningar.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Makulerad</strong> – administrativ markering i listan. Makulerade anmälningar räknas
-                          inte med i antal betalande, antal gratis eller totalt antal.
+                        <li className="admin-bookings-info-item">
+                          <span className="status-pill admin-booking-payment-pill status-payment-void admin-bookings-info-pill">
+                            Makulerad
+                          </span>
+                          <span>
+                            Administrativ markering i listan. Makulerade anmälningar räknas inte med i antal
+                            betalande, antal gratis eller totalt antal.
+                          </span>
+                        </li>
+                        <li className="admin-bookings-info-item">
+                          <span className="status-pill admin-booking-payment-pill status-payment-external admin-bookings-info-pill">
+                            Betald externt
+                          </span>
+                          <span>
+                            Biljetten är ikryssad som betald via ett annat system. Beloppet visas i listan men
+                            räknas inte med i totalen, kan inte återbetalas här och betalas inte ut till arrangören.
+                          </span>
                         </li>
                       </ul>
                       <p className="field-hint">
-                        En post kan ha flera statusar samtidigt, till exempel <strong>Betald</strong> och{" "}
-                        <strong>Makulerad</strong>.
+                        En post kan ha flera statusar samtidigt, till exempel
+                        <span className="admin-bookings-info-example">
+                          <span className="status-pill admin-booking-payment-pill status-payment-ok admin-bookings-info-pill">
+                            Betald
+                          </span>
+                          <span className="status-pill admin-booking-payment-pill status-payment-void admin-bookings-info-pill">
+                            Makulerad
+                          </span>
+                        </span>
                       </p>
                     </section>
                     <section>
                       <h4>Åtgärdskolumnen längst till höger</h4>
                       <ul>
-                        <li>
-                          <strong>Kvitto</strong> (kvittoikon) – visar uträkningen för just den bokningen. Därifrån
-                          kan du skicka kvittot igen till den registrerade e-postadressen.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-manual" aria-hidden="true">
+                            <BookingInfoGlyph name="manual" />
+                          </span>
+                          <span>
+                            <strong>Manuell</strong> – posten är tillagd av en administratör. Ikonen visas bara på
+                            manuellt tillagda bokningar, i stället för kvittot.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Återbetala</strong> (ikon med cirkelpil och kr) – öppnar dialog där du anger belopp.
-                          Pengarna går tillbaka via Mollie till kundens betalsätt. Detta kan inte ångras i systemet.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-receipt" aria-hidden="true">
+                            <BookingInfoGlyph name="receipt" />
+                          </span>
+                          <span>
+                            <strong>Kvitto</strong> – visar uträkningen för just den bokningen. Därifrån kan du
+                            skicka kvittot igen till den registrerade e-postadressen.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Makulera</strong> (förbudscirkel) – markerar anmälan som makulerad i listan. Posten
-                          ligger kvar men visas överstruken med statusen Makulerad.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-refund" aria-hidden="true">
+                            <BookingInfoGlyph name="refund" />
+                          </span>
+                          <span>
+                            <strong>Återbetala</strong> – öppnar dialog där du anger belopp. Pengarna går tillbaka
+                            via Mollie till kundens betalsätt. Detta kan inte ångras i systemet.
+                          </span>
                         </li>
-                        <li>
-                          <strong>Ångra makulering</strong> (bakåtpil) – tar bort makuleringsmarkeringen. Visas bara
-                          på makulerade poster.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-void" aria-hidden="true">
+                            <BookingInfoGlyph name="void" />
+                          </span>
+                          <span>
+                            <strong>Makulera</strong> – markerar anmälan som makulerad i listan. Posten ligger kvar
+                            men visas överstruken med statusen Makulerad.
+                          </span>
+                        </li>
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-undo" aria-hidden="true">
+                            <BookingInfoGlyph name="undo" />
+                          </span>
+                          <span>
+                            <strong>Ångra makulering</strong> – tar bort makuleringsmarkeringen. Visas bara på
+                            makulerade poster.
+                          </span>
                         </li>
                       </ul>
                     </section>
                     <section>
                       <h4>Intäkter och utbetalningar</h4>
                       <ul>
-                        <li>
-                          Summeringen ovanför listan baseras på betalda biljetter minus eventuella
-                          återbetalningar (<em>Antal betalande</em> och <em>Totala intäkter</em>).
-                          <em>Antal gratis</em> räknar bekräftade anmälningar med biljettpris 0 kr samt helt
-                          återbetalda biljetter (som inte är makulerade).
-                          <em>Totalt antal</em> är summan av betalande och gratis. Makulerade anmälningar räknas inte med.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-summary" aria-hidden="true">
+                            <BookingInfoGlyph name="summary" />
+                          </span>
+                          <span>
+                            Summeringen ovanför listan baseras på betalda biljetter minus eventuella
+                            återbetalningar (<em>Antal betalande Online</em> och <em>Totala intäkter online</em>).
+                            <em>Antal gratis</em> räknar bekräftade anmälningar med biljettpris 0 kr, helt
+                            återbetalda biljetter och manuellt tillagda poster med pris 0 kr som inte är markerade som
+                            betalda externt (som inte är makulerade).
+                            <em>Antal manuellt betalande</em> räknar manuellt tillagda poster med ett biljettpris över 0 kr.
+                            <em>Totalt antal</em> är summan av betalande Online, manuellt betalande och gratis.
+                            Makulerade anmälningar räknas inte med.
+                          </span>
                         </li>
-                        <li>
-                          Delåterbetalda biljetter räknas kvar under <em>Antal betalande</em> så länge det återstår
-                          intäkt efter återbetalningen.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-refund" aria-hidden="true">
+                            <BookingInfoGlyph name="refund" />
+                          </span>
+                          <span>
+                            Delåterbetalda biljetter räknas kvar under <em>Antal betalande Online</em> så länge det återstår
+                            intäkt efter återbetalningen.
+                          </span>
                         </li>
-                        <li>
-                          <em>Totala intäkter</em> baseras fortfarande på betalda biljetter minus återbetalningar och
-                          påverkas inte av makulering (samma som vid utbetalning).
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-revenue" aria-hidden="true">
+                            <BookingInfoGlyph name="revenue" />
+                          </span>
+                          <span>
+                            <em>Totala intäkter online</em> baseras fortfarande på betalda biljetter minus återbetalningar och
+                            påverkas inte av makulering (samma som vid utbetalning). Belopp på manuellt tillagda poster,
+                            även när de är betalda externt, ingår inte, betalas inte ut och kan inte återbetalas. När det finns sådana
+                            belopp visas de i korten <em>Antal manuellt betalande</em> och <em>Manuella betalningar</em>.
+                          </span>
                         </li>
-                        <li>
-                          Om utbetalning redan är begärd eller genomförd för eventet är återbetalning låst. Makulering
-                          går fortfarande att göra och ångra.
+                        <li className="admin-bookings-info-item">
+                          <span className="admin-bookings-info-icon is-lock" aria-hidden="true">
+                            <BookingInfoGlyph name="lock" />
+                          </span>
+                          <span>
+                            Om utbetalning redan är begärd eller genomförd för eventet är återbetalning låst. Makulering
+                            går fortfarande att göra och ångra.
+                          </span>
                         </li>
                       </ul>
                     </section>
                     <section>
                       <h4>Pris-kolumnen</h4>
-                      <p>
-                        Under biljettpriset visas texten <em>X,XX SEK återbetalt</em> om en hel- eller delåterbetalning
-                        har gjorts.
-                      </p>
+                      <div className="admin-bookings-info-item">
+                        <span className="admin-bookings-info-icon is-price" aria-hidden="true">
+                          <BookingInfoGlyph name="price" />
+                        </span>
+                        <p>
+                          Under biljettpriset visas texten <em>X,XX SEK återbetalt</em> om en hel- eller delåterbetalning
+                          har gjorts.
+                        </p>
+                      </div>
                     </section>
                   </div>
                   <div className="modal-footer">
@@ -17411,19 +18229,13 @@ const AdminPage = () => {
                               <strong>{receiptModal.receipt.paymentMethod || "Online"}</strong>
                             </div>
                             <div className="receipt-row">
-                              <span>Säljare</span>
+                              <span>Säljare/Arrangör</span>
                               <strong>{receiptModal.receipt.sellerName || "–"}</strong>
                             </div>
                             {receiptModal.receipt.sellerOrgNumber ? (
                               <div className="receipt-row">
                                 <span>Organisationsnummer</span>
                                 <strong>{receiptModal.receipt.sellerOrgNumber}</strong>
-                              </div>
-                            ) : null}
-                            {receiptModal.receipt.sellerAddress ? (
-                              <div className="receipt-row">
-                                <span>Adress</span>
-                                <strong>{receiptModal.receipt.sellerAddress}</strong>
                               </div>
                             ) : null}
                             {receiptModal.receipt.ticket ? (
@@ -17453,7 +18265,10 @@ const AdminPage = () => {
                                   <tr key={row.label}>
                                     <th scope="row">{row.label}</th>
                                     <td>{formatReceiptSek(row.net)}</td>
-                                    <td>{formatReceiptSek(row.vatAmount)}</td>
+                                    <td>
+                                      {formatReceiptSek(row.vatAmount)}
+                                      {typeof row.vatRatePercent === "number" ? ` (${row.vatRatePercent} %)` : ""}
+                                    </td>
                                     <td>{formatReceiptSek(row.total)}</td>
                                   </tr>
                                 ))}
@@ -17497,12 +18312,6 @@ const AdminPage = () => {
                             <div className="receipt-issuer-note-row">
                               <span>Organisationsnummer</span>
                               <em>{receiptModal.receipt.issuerOrgNumber}</em>
-                            </div>
-                          ) : null}
-                          {receiptModal.receipt.issuerAddress ? (
-                            <div className="receipt-issuer-note-row">
-                              <span>Adress</span>
-                              <em>{receiptModal.receipt.issuerAddress}</em>
                             </div>
                           ) : null}
                         </div>
@@ -17844,6 +18653,21 @@ const AdminPage = () => {
                 </div>
               </div>
             ) : null}
+            <ManualBookingModal
+              open={manualBookingOpen}
+              saving={manualBookingSaving}
+              error={manualBookingError}
+              form={manualBookingForm}
+              setForm={setManualBookingForm}
+              visibility={adminSectionVisibility}
+              fieldOrder={adminMergedFormFieldOrder}
+              customFields={customFieldsAdmin}
+              tickets={pricesAdmin}
+              onClose={() => {
+                if (!manualBookingSaving) setManualBookingOpen(false);
+              }}
+              onSubmit={submitManualBooking}
+            />
             {bookingColumnModalOpen ? (
               <div className="modal-overlay" onClick={() => setBookingColumnModalOpen(false)}>
                 <div
@@ -19257,7 +20081,25 @@ const AdminPage = () => {
                     <span className="muted admin-vat-rate-heading-hint">({EVENT_VAT_RATE_HINT})</span>
                   </h2>
                   <p className="field-hint" style={{ marginBottom: "0.75rem" }}>
-                    Påverkar kvitton och bekräftelsemail.
+                    Momssatsen används på nya kvitton och i bekräftelsemail. Om du ändrar den i efterhand kan
+                    köpare som redan betalat ha fått fel moms på sitt kvitto. Kvitton som redan skickats ändras inte.
+                    <span className="admin-vat-rate-warning-icon" title="Varning" aria-label="Varning">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                        <path d="M12 9v4" />
+                        <path d="M12 17h.01" />
+                      </svg>
+                    </span>
                   </p>
                   <EventVatRateField
                     showHeading={false}
@@ -19270,39 +20112,57 @@ const AdminPage = () => {
                     className="button"
                     style={{ marginTop: "0.5rem" }}
                     disabled={eventVatRateSaving || !token || !selectedEventId}
-                    onClick={async () => {
+                    onClick={() => {
                       if (!token || !selectedEventId) return;
-                      setEventVatRateSaving(true);
-                      try {
-                        const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}`, {
-                          method: "PUT",
-                          headers: {
-                            "Content-Type": "application/json",
-                            Authorization: `Bearer ${token}`
-                          },
-                          body: JSON.stringify({
-                            theme: selectedEvent?.theme || "default",
-                            vatRatePercent: eventVatRateInput
-                          })
-                        });
-                        if (!response.ok) {
-                          const data = await response.json().catch(() => ({}));
-                          throw new Error(data.error || "Kunde inte spara momssats.");
-                        }
-                        const data = await response.json();
-                        if (data?.event) {
-                          applySavedEvent(data.event);
-                        }
-                        setStatusMessage("Momssats sparad.");
-                      } catch (err) {
-                        setStatusMessage(err?.message || "Kunde inte spara momssats.");
-                      } finally {
-                        setEventVatRateSaving(false);
+                      if (eventVatRateInput !== savedEventVatRate) {
+                        setVatRateConfirmOpen(true);
+                        return;
                       }
+                      saveEventVatRate();
                     }}
                   >
                     {eventVatRateSaving ? "Sparar..." : "Spara momssats"}
                   </button>
+                  {vatRateConfirmOpen ? (
+                    <div
+                      className="toaster-overlay"
+                      onClick={() => !eventVatRateSaving && setVatRateConfirmOpen(false)}
+                    >
+                      <div
+                        className="toaster toaster-confirm"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="vat-rate-confirm-title"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <h3 id="vat-rate-confirm-title" className="toaster-title">
+                          Ändra momssats
+                        </h3>
+                        <p className="toaster-message">
+                          Du ändrar momssatsen från {savedEventVatRate} % till {eventVatRateInput} %. Köpare som redan
+                          fått kvitto kan ha fel moms angiven. Redan skickade kvitton uppdateras inte.
+                        </p>
+                        <div className="toaster-actions">
+                          <button
+                            type="button"
+                            className="button button-outline"
+                            disabled={eventVatRateSaving}
+                            onClick={() => setVatRateConfirmOpen(false)}
+                          >
+                            Avbryt
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={eventVatRateSaving}
+                            onClick={saveEventVatRate}
+                          >
+                            {eventVatRateSaving ? "Sparar..." : "Bekräfta"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               <div className="section">
@@ -21064,6 +21924,8 @@ const AdminPage = () => {
                   freeCount,
                   totalCount: totalBookingCount,
                   revenueText: paidTotalText,
+                  manualPaidCount: manualPaidCount > 0 ? manualPaidCount : null,
+                  manualRevenueText: manualPaymentsText,
                   vatLabel: bookingsVatRateLabel,
                   pageViews: adminEventViews
                 }}
