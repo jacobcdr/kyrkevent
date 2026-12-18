@@ -91,6 +91,12 @@ export function LandingPricing({ compact = false }) {
               </span>{" "}
               Anpassade deltagarlistor och vilka som har betalat
             </li>
+            <li className="landing-pricing-feature included">
+              <span className="landing-pricing-icon" aria-hidden="true">
+                ✓
+              </span>{" "}
+              Möjlighet att checka in deltagare med QR-kod
+            </li>
           </ul>
           <div className="landing-pricing-footer">
             <a href="/admin?view=signup" className="landing-pricing-btn">
@@ -99,6 +105,12 @@ export function LandingPricing({ compact = false }) {
             <div className="landing-pricing-price-block">
               <p className="landing-pricing-price">Gratis</p>
             </div>
+            <a href="/admin?view=guide" className="landing-pricing-details">
+              Detaljerad info
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </a>
           </div>
         </div>
 
@@ -173,9 +185,15 @@ export function LandingPricing({ compact = false }) {
               Kom igång
             </a>
             <div className="landing-pricing-price-block">
-              <p className="landing-pricing-price">0 kr (12 mån)</p>
-              <p className="landing-pricing-price-note">Därefter 1995kr/år</p>
+              <p className="landing-pricing-price">0 kr</p>
+              <p className="landing-pricing-price-note">Tillsvidare</p>
             </div>
+            <a href="/admin?view=guide" className="landing-pricing-details">
+              Detaljerad info
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </a>
           </div>
         </div>
       </div>

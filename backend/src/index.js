@@ -8261,6 +8261,20 @@ app.get("/service-fee/tiers", async (_req, res) => {
   }
 });
 
+app.get("/payout-fee", (_req, res) => {
+  const breakdown = getStandardPayoutFeeBreakdown();
+  res.json({
+    ok: true,
+    amountExclVat: breakdown.feeExclVat,
+    vatRatePercent: PAYOUT_FEE_VAT_RATE_PERCENT,
+    amountInclVat: breakdown.feeInclVat
+  });
+});
+
+app.get("/ticket-price-cap", (_req, res) => {
+  res.json({ ok: true, maxAmount: getTicketPriceCap() });
+});
+
 app.get("/admin/platform-settings/service-fee-tiers", requireAdmin, requireSuperAdmin, async (_req, res) => {
   try {
     res.json({ ok: true, tiers: getServiceFeeTiers() });

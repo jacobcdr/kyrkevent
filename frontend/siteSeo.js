@@ -23,9 +23,9 @@ export const SITE_PAGES = [
     placement: "home",
     navLabel: "Priser",
     title: "Priser – Kyrkevent",
-    description: "Bas är gratis. Premium kostar 1995 kr per år och ger dessutom incheckning med QR-kod.",
+    description: "Bas är gratis och inkluderar incheckning med QR-kod. Premium gäller tillsvidare.",
     heading: "Priser",
-    lead: "Bas är gratis. Premium kostar 1995 kr per år.",
+    lead: "Bas är gratis. Premium gäller tillsvidare.",
     showPricing: true
   },
   {

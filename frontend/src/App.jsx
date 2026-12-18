@@ -24,10 +24,12 @@ import { EventActivityLog } from "./EventActivityLog";
 import { getOrCreateVisitorId } from "./visitorId";
 import { HOME, SITE_ORIGIN, findSitePage, setCanonical, setMetaDescription, setMetaRobots } from "../siteSeo.js";
 import { AboutKyrkeventPage, LandingDetails, LandingHero, LandingPricing, SiteFooter } from "./SitePages.jsx";
+import { HelpQuickGuide } from "./HelpQuickGuide";
 import {
   buildServiceFeeTierLines,
   calcServiceFeeAmount,
   fetchServiceFeeTiers,
+  getServiceFeeTiers,
   serviceFeeTiersFromFormRows,
   serviceFeeTiersToFormRows,
   setServiceFeeTiers
@@ -1972,6 +1974,542 @@ const FRONTPAGE_EDITOR_TABS = [
   { id: "contact", label: "Kontakt" }
 ];
 
+const FRONTPAGE_SECTION_LEAD_FULL =
+  "Denna sektion kan visas eller döljas, bakgrunden kan inverteras och rubriken kan bytas ut.";
+const FRONTPAGE_SECTION_LEAD_NO_RENAME =
+  "Denna sektion kan visas eller döljas och bakgrunden kan inverteras.";
+
+const FRONTPAGE_TAB_HELP = {
+  order: {
+    body: [
+      {
+        title: "Ordning",
+        text: "Här styr du i vilken ordning sektionerna ska visas på den publika sidan. Flytta med pilarna."
+      },
+      {
+        title: "Aktiv och inaktiv",
+        text: "Listan visar samtidigt om sektionen är aktiv eller inaktiv, alltså om den syns på sidan. Statusen ändrar du under respektive sektions flik."
+      },
+      {
+        title: "Undantag",
+        text: "Anmäl dig här visas alltid. Sociala medier aktiveras under Eventinställningar."
+      }
+    ]
+  },
+  text: {
+    lead: FRONTPAGE_SECTION_LEAD_NO_RENAME,
+    body: [
+      {
+        title: "Rubrik och brödtext",
+        text: "ligger överst på sidan. Texten kan formateras med fetstil, listor och länkar."
+      }
+    ]
+  },
+  formButton: {
+    lead: FRONTPAGE_SECTION_LEAD_NO_RENAME,
+    body: [
+      {
+        title: "Knappen",
+        text: "leder till anmälan. Här sätter du knapptext och bredd."
+      }
+    ]
+  },
+  program: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Programpunkter",
+        text: "Varje punkt har tid eller rubrik, och en valfri beskrivning. Lämna beskrivningen tom om punkten bara ska vara en rubrik, så att texten inte trycks ihop."
+      },
+      {
+        title: "Formatering",
+        text: "Markera texten och välj Fet, Kursiv eller Understryk."
+      },
+      {
+        title: "Avgränsare",
+        text: "lägger en linje mellan punkterna."
+      }
+    ]
+  },
+  faq: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Texten",
+        text: "Här kan du skriva en längre text med information, till exempel frågor och svar eller praktiska upplysningar."
+      },
+      {
+        title: "Formatering",
+        text: "Markera texten och välj Fet, Kursiv, Understryk, Punktlista, Vänster, Centrera, Höger, Länk eller textstorlek: liten, normal, stor eller extra stor."
+      },
+      {
+        title: "Använd expandering",
+        text: "Vid ungefär 20 rader blir texten lång på sidan. Kryssa i rutan så visas bara början, och besökaren öppnar resten med pilen Visa mer."
+      }
+    ]
+  },
+  speakers: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Bild",
+        text: "Varje person har namn, en bio och en bild. Bilden visas rund och beskärs till en cirkel, så ett porträtt som är ungefär lika brett som högt passar bäst."
+      },
+      {
+        title: "Rutnät och lista",
+        text: "Du väljer hur bilden ligger mot texten. I rutnät ligger bilden ovanför, med namn och bio under. I lista ligger bilden till vänster och texten till höger på större skärmar. På mobil ligger bilden alltid ovanför och texten under."
+      },
+      {
+        title: "Bio",
+        text: "är vanlig text under namnet, och radbrytningar behålls. Blir den längre än ungefär 10 rader visas bara början, med knappen Visa mer. Ordningen ändrar du med pilarna."
+      }
+    ]
+  },
+  partners: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Logotyper",
+        text: "Här visar du logotyper för organisationer som är med och arrangerar, eller som ni samarbetar med kring eventet. Lägg till en länk om besökaren ska kunna gå vidare till deras sida."
+      }
+    ]
+  },
+  gallery: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Visningsläge",
+        text: "Här laddar du upp bilder från eventet och väljer hur de visas. Presentationen ställer du in till stilla rutnät, bildspel med pilar mellan bilderna, eller flytande karusell där bilderna rör sig av sig själva."
+      },
+      {
+        title: "Bilder",
+        text: "Du kan ha högst 10 bilder. Ordningen ändrar du med pilarna, och förhandsvisningen visar det läge du valt. Bilderna komprimeras automatiskt när de laddas upp."
+      }
+    ]
+  },
+  place: {
+    lead: FRONTPAGE_SECTION_LEAD_NO_RENAME,
+    body: [
+      {
+        title: "Adress",
+        text: "och beskrivning. Använd adressförslagen (gata, nummer, ort) så att platsen blir tydlig."
+      }
+    ]
+  },
+  contact: {
+    lead: FRONTPAGE_SECTION_LEAD_FULL,
+    body: [
+      {
+        title: "Kontaktuppgifter",
+        text: "Organisation, adress, telefon, e-post, hemsida och valfri text. Bara ifyllda fält visas."
+      }
+    ]
+  }
+};
+
+function HelpGlyph() {
+  return (
+    <svg className="help-glyph" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M9.55 9.35c.25-1.55 1.4-2.45 2.7-2.45 1.55 0 2.7 1.05 2.7 2.5 0 1.25-.7 1.9-1.7 2.5-.85.5-1.15 1.05-1.15 1.9"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <circle cx="12.1" cy="16.55" r="1.05" fill="currentColor" />
+    </svg>
+  );
+}
+
+function HelpPopupButton({ label, title, lead, body, images, wide, inline }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  if (!body) return null;
+  const paragraphs = Array.isArray(body) ? body : [body];
+  return (
+    <>
+      <button
+        type="button"
+        className={`frontpage-tab-help${inline ? " frontpage-tab-help--inline" : ""}`}
+        aria-label={`Hjälp om ${label}`}
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <HelpGlyph />
+        <span className="frontpage-tab-help-label">Hjälp</span>
+      </button>
+      {open ? (
+        <div className="toaster-overlay" onClick={() => setOpen(false)}>
+          <div
+            className={`toaster frontpage-tab-help-dialog${wide ? " frontpage-tab-help-dialog--wide" : ""}`}
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="frontpage-tab-help-title"
+          >
+            <h3 id="frontpage-tab-help-title" className="toaster-title">
+              {title || label}
+            </h3>
+            <div className="frontpage-tab-help-body">
+              {lead ? <p>{lead}</p> : null}
+              {paragraphs.map((paragraph, index) => {
+                if (paragraph && typeof paragraph === "object") {
+                  const text = (
+                    <>
+                      {paragraph.title ? <strong>{paragraph.title}</strong> : null}
+                      {paragraph.title && paragraph.text ? " " : null}
+                      {paragraph.text}
+                    </>
+                  );
+                  return (
+                    <p
+                      key={paragraph.title || index}
+                      className={
+                        paragraph.icon
+                          ? `frontpage-tab-help-item${paragraph.icon.pill ? " frontpage-tab-help-item--pill" : ""}`
+                          : undefined
+                      }
+                    >
+                      {paragraph.icon ? <HelpParagraphMark icon={paragraph.icon} /> : null}
+                      {paragraph.icon ? <span>{text}</span> : text}
+                    </p>
+                  );
+                }
+                return <p key={paragraph}>{paragraph}</p>;
+              })}
+              {Array.isArray(images) && images.length > 0 ? (
+                <div className="frontpage-tab-help-images">
+                  {images.map((image) => (
+                    <img key={image.src} src={image.src} alt={image.alt || ""} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <div className="toaster-actions">
+              <button type="button" className="button" onClick={() => setOpen(false)}>
+                Stäng
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function HelpParagraphMark({ icon }) {
+  if (icon.pill) {
+    return (
+      <span
+        className={`status-pill admin-booking-payment-pill frontpage-tab-help-pill status-payment-${icon.pill}`}
+        style={{ width: "8.6rem", maxWidth: "8.6rem" }}
+      >
+        {icon.label}
+      </span>
+    );
+  }
+  return (
+    <span className={`frontpage-tab-help-glyph${icon.tone ? ` is-${icon.tone}` : ""}`} aria-hidden="true">
+      <BookingInfoGlyph name={icon.glyph} />
+    </span>
+  );
+}
+
+function FrontpageTabHelp({ tabId }) {
+  const tab = FRONTPAGE_EDITOR_TABS.find((item) => item.id === tabId);
+  const help = FRONTPAGE_TAB_HELP[tabId];
+  if (!tab || !help?.body) return null;
+  return <HelpPopupButton label={tab.label} title={tab.label} lead={help.lead} body={help.body} />;
+}
+
+const SETTINGS_TAB_HELP = {
+  general: {
+    label: "Inställningar",
+    body: [
+      {
+        title: "Senaste anmälningsdag",
+        text: "stänger anmälan ett visst datum, även om eventet är senare. Lämnas rutan tom används eventdatum. Efter datumet är anmälan stängd."
+      },
+      {
+        title: "Text i bekräftelsemail",
+        text: "är en valfri text som läggs till längst ned i bekräftelsen, både för vanliga anmälningar och biljetter. Formulärval som du tar med i mailet visas under texten."
+      },
+      {
+        title: "Bild och video",
+        text: "är det som visas högst upp på sidan. Du kan ha båda uppladdade och växla mellan dem. Stillbilden används också som länkförhandsvisning när eventlänken delas. Vid video visas filmen på sidan, och länkförhandsvisningen hämtas från stillbilden."
+      },
+      {
+        title: "Språk",
+        text: "Här visar eller döljer du Google-översättning. Eventets innehåll skrivs på svenska. När översättningen är på väljer du om besökaren ska mötas av svenska eller engelska. Besökaren kan byta språk, och en engelsk länk får /en i slutet av adressen."
+      },
+      {
+        title: "Tema",
+        text: "är färgtemat för sidan. Välj en palett och spara, och förhandsgranska för att se hur deltagaren möter sidan."
+      },
+      {
+        title: "Momssats",
+        text: "är den moms som gäller för biljetterna, om verksamheten är momspliktig: 6 % för kultur, idrott och nöje, 12 % för mat, dryck och logi, och 25 % för kurser, mässor och företagsevent."
+      }
+    ]
+  },
+  tickets: {
+    label: "Biljetter",
+    body: [
+      {
+        title: "Vanlig anmälan",
+        text: "Lägger du inte upp någon biljett blir det en vanlig anmälan. Deltagaren fyller i formuläret och skickar in anmälan, utan biljettval och utan betalning."
+      },
+      {
+        title: "Biljetter med pris",
+        text: "Med biljetter väljer deltagaren ett alternativ. Ange namn, pris och en valfri beskrivning. Antal gäller bara den biljetten, och tomt betyder obegränsat. En biljett kan inaktiveras utan att tas bort. När 5 eller färre finns kvar visas Fåtal biljetter kvar, och vid 0 visas Slutsålt."
+      },
+      {
+        title: "Sista köpdag",
+        text: "är den sista dagen biljetten kan köpas."
+      },
+      {
+        title: "Aktiveringsdag",
+        text: "är dagen den börjar synas på eventsidan, idag eller senare."
+      },
+      {
+        title: "Prisstege",
+        text: "höjer priset på valda datum, högst fyra gånger, och varje datum ska ligga efter det förra."
+      },
+      {
+        title: "Serviceavgift",
+        text: "Vid onlinebetalning tas en serviceavgift ut per beställning. Avgiften betalas av deltagaren och ingår inte i din utbetalning. En biljett som kostar 0 kr har ingen serviceavgift. Nivåerna står längst ner i snabbguiden, under Avgifter i biljett- och betalprocessen."
+      },
+      {
+        title: "Rabattkoder",
+        text: "gäller det här eventet. Ange kod, procent, valfritt maxantal och valfritt utgångsdatum. Samma kod kan användas på flera event utan att krocka."
+      }
+    ]
+  },
+  form: {
+    label: "Formulär",
+    body: [
+      {
+        title: "Standardfält",
+        text: "Namn och e-post visas alltid. Telefon, ort, organisation och rabattkod kan visas eller döljas. Egna fält lägger du till nedan."
+      },
+      {
+        title: "Textboxar",
+        text: "Liten textbox och större textbox tar korta respektive längre svar, högst 200 respektive 1 000 tecken. Båda kan göras obligatoriska."
+      },
+      {
+        title: "Checkbox",
+        text: "är en kryssruta och kan göras obligatorisk."
+      },
+      {
+        title: "Checkbox flerval",
+        text: "har fältnamnet som rubrik. Alternativen lägger du till med plusknappen, minst två och högst 20. Ange lägst och högst antal som får kryssas i. 0 som lägst betyder att fältet är valfritt. När max är nått går det inte att kryssa i fler förrän ett val tas bort. Flervalet tar en egen rad."
+      },
+      {
+        title: "Rullgardinsmeny",
+        text: "har fältnamnet som etikett. Besökaren väljer ett av alternativen, upp till 50, och fältet kan göras obligatoriskt."
+      },
+      {
+        title: "Radioknappar",
+        text: "har fältnamnet som rubrik, minst två och högst 20 alternativ, och besökaren väljer ett. Fältet kan göras obligatoriskt och tar en egen rad."
+      },
+      {
+        title: "Informations text",
+        text: "visas bara på formuläret. Den sparar inget svar och syns inte i bokningslistan."
+      },
+      {
+        title: "Radbrytning",
+        text: "är en tom rad som delar upp fälten. Den sparar inget svar och syns inte i bokningslistan."
+      },
+      {
+        title: "Bekräftelsemail",
+        text: "För checkbox, checkbox flerval, radioknappar, rullgardinsmeny och textboxar kan du kryssa i Inkludera information i bekräftelsemail. Svaret läggs då under välkomsttexten. För informations text och radbrytning är valet inaktivt."
+      },
+      {
+        title: "Ordning",
+        text: "ändrar du med pilarna i listan eller genom att dra fälten i förhandsvisningen. De flesta fält kan ligga två i bredd. Informations text, radbrytning, checkbox flerval och radioknappar tar en egen rad."
+      }
+    ]
+  },
+  social: {
+    label: "Sociala medier",
+    lead: "Denna sektion kan visas eller döljas, bakgrunden kan inverteras och rubriken kan bytas ut.",
+    body: [
+      {
+        title: "Länkar",
+        text: "Klistra in länkar till era profiler och aktivera de plattformar som ska synas."
+      },
+      {
+        title: "Ikonfärg",
+        text: "kan vara plattformens egen färg, enfärgad i temafärgen eller gråskala."
+      },
+      {
+        title: "Ikonform",
+        text: "kan vara rund, med rundade hörn, fyrkantig eller endast ikonen."
+      },
+      {
+        title: "Placering",
+        text: "Var sektionen hamnar på framsidan styr du under Framsida, fliken Sektionsordning."
+      }
+    ]
+  }
+};
+
+const PROFILE_HELP = [
+  {
+    title: "Säljaruppgifter",
+    text: "Här fyller du i uppgifterna som visas som säljare på kvitton och utbetalningskvitton: förnamn, efternamn, organisation, organisationsnummer, adress, postnummer, ort och mobilnummer."
+  },
+  {
+    title: "Organisationsnamn",
+    text: "kan hämtas från Bolagsverket med Hämta när organisationsnumret har tio siffror. Annars skriver du namnet själv, till exempel för en ideell förening."
+  },
+  {
+    title: "BG-nummer",
+    text: "är dit pengarna betalas ut. Organisation, organisationsnummer och BG-nummer behöver vara ifyllda innan du kan skapa biljettpriser."
+  },
+  {
+    title: "Profil-ID",
+    text: "skapas automatiskt och kan inte ändras. Det används bland annat som första del i referensen vid betalning. Användarnamn och e-post kan inte heller ändras."
+  },
+  {
+    title: "Moms",
+    text: "Välj om verksamheten är momspliktig eller momsbefriad. Det styr hur moms redovisas på kvitton till deltagare och på utbetalningar. Är verksamheten momspliktig väljer du momssats när du skapar eventet: 6 % för kultur, idrott och nöje, 12 % för mat, dryck och logi, och 25 % för kurser, mässor och företagsevent. Vet du inte vilken sats som gäller, fråga ekonomiansvarig. Ett byte behöver bekräftas och kan påverka event som redan finns."
+  },
+  {
+    title: "Abonnemang",
+    text: "Bas ingår vid registrering och ger biljettpriser och onlinebetalning. En serviceavgift tas ut per beställning. Premium kan aktiveras här, och priserna ser du på i-knappen bredvid Abonnemang. Förnamn, efternamn och organisation ska vara sparade innan Premium aktiveras. Bas kan inte väljas så länge Premium är aktivt."
+  },
+  {
+    title: "Lösenord",
+    text: "byter du längst ner. Det ska ha minst 8 tecken, en siffra och både stora och små bokstäver."
+  }
+];
+
+const CHECKIN_HELP = [
+  {
+    title: "Starta själv",
+    text: "Knappen Starta QR-incheckning från denna enhet öppnar incheckningen på den här enheten. Den påverkas inte av vilka dagar hjälplänken är öppen."
+  },
+  {
+    title: "Länk och pinkod",
+    text: "På fliken finns en länk och en pinkod. Länken ger bara incheckning för det eventet, inte resten av admin. Andra som ska hjälpa till behöver inte ditt lösenord."
+  },
+  {
+    title: "När länken fungerar",
+    text: "Från två dagar före eventets startdatum till och med eventets sista dag. Tidigare än så står det att incheckningen inte är öppen ännu. Dagen efter eventet har länken gått ut och går inte att använda. Ett försök utanför de dagarna räknas inte som fel pinkod."
+  },
+  {
+    title: "Så använder hjälparen länken",
+    text: "Öppna länken och fyll i pinkoden en gång på den mobilen. Därefter kan kameran användas för att skanna QR-koder, söka och checka in."
+  },
+  {
+    title: "Formulärsvar vid incheckning",
+    text: "När en biljett har ifyllda kryssrutor, flerval eller textrutor syns en liten infoknapp till höger om namnet. Tryck på den för att läsa svaren. Rutan går att scrolla om det är mycket text."
+  },
+  {
+    title: "Skicka via e-post",
+    text: "Fyll i en adress så skickas den aktuella länken och pinkoden."
+  },
+  {
+    title: "Skapa ny länk och pinkod",
+    text: "Ersätter de nuvarande. Den gamla länken slutar fungera, och den som har den behöver få en ny giltig länk."
+  },
+  {
+    title: "Fel pinkod",
+    text: "Efter 10 felaktiga försök låses länken. En lyckad inloggning nollställer räknaren. En låst länk låses upp genom att du skapar en ny länk och pinkod."
+  }
+];
+
+const BOOKINGS_HELP = [
+  {
+    title: "Bokningslista",
+    text: "Under Bokningar ser du alla anmälningar."
+  },
+  {
+    title: "Kolumner",
+    text: "Textfält, textrutor, kryssrutor, flerval, rullgardiner och radioknappar kan visas som kolumner. Kryssrutor visas som Ja eller Nej. Flervalsfält visas från start, med de valda alternativen åtskilda med kommatecken. Radioknappar visas också från start, en kolumn per fältnamn med det alternativ som valdes. Övriga egna fält är dolda tills du tar fram dem under Visa/dölj kolumner. Informations text och radbrytning syns inte i listan."
+  },
+  {
+    title: "Filter i flervalskolumnen",
+    text: "Tratt-ikonen i kolumnrubriken. Första klicket på ett alternativ kräver att det är valt, andra klicket utesluter det och tredje klicket tar bort filtret. Flera alternativ i samma grupp gäller samtidigt, och filter i flera kolumner kombineras."
+  },
+  {
+    title: "Excel",
+    text: "När du exporterar kan du kryssa i Egna kolumner för flervalsalternativen. Utan den rutan hamnar valen i en kolumn med kommatecken. Med rutan ikryssad blir varje alternativ en egen kolumn med Ja eller Nej."
+  },
+  {
+    title: "Betald",
+    icon: { pill: "ok", label: "Betald" },
+    text: "Biljetten är betald online och räknas med i intäkter och utbetalningar."
+  },
+  {
+    title: "Delåterbetald",
+    icon: { pill: "partial", label: "Delåterbetald" },
+    text: "En del av priset har återbetalats och dras av. Posten räknas kvar bland betalande online så länge det återstår intäkt."
+  },
+  {
+    title: "Återbetald",
+    icon: { pill: "pending", label: "Återbetald" },
+    text: "Hela priset har återbetalats och räknas inte längre med i intäkter eller utbetalningar."
+  },
+  {
+    title: "Makulerad",
+    icon: { pill: "void", label: "Makulerad" },
+    text: "En markering i listan. Posten ligger kvar, överstruken, och räknas inte i antal. Den kan visas tillsammans med en annan status, till exempel Betald."
+  },
+  {
+    title: "Betald externt",
+    icon: { pill: "external", label: "Betald externt" },
+    text: "Ikryssad som betald via ett annat system. Beloppet syns i listan men ingår inte i totalen, kan inte återbetalas här och betalas inte ut."
+  },
+  {
+    title: "Manuell",
+    icon: { glyph: "manual", tone: "manual" },
+    text: "Posten är tillagd av en administratör. Ikonen visas i stället för kvittot."
+  },
+  {
+    title: "Kvitto",
+    icon: { glyph: "receipt", tone: "receipt" },
+    text: "Deltagaren får kvitto via e-post, med säljare, ordernummer, belopp, eventuell serviceavgift och moms. Samma uppgifter visas på sidan efter betalning. I listan öppnar ikonen uträkningen för den bokningen, och därifrån kan du skicka kvittot igen."
+  },
+  {
+    title: "Återbetala",
+    icon: { glyph: "refund", tone: "refund" },
+    text: "Öppnar en dialog där du anger belopp. Pengarna går tillbaka via Mollie till kundens betalsätt och kan inte ångras."
+  },
+  {
+    title: "Återbetalning låst",
+    icon: { glyph: "lock", tone: "lock" },
+    text: "Om utbetalning redan är begärd eller genomförd visas ett lås i stället för återbetalning. Makulering går fortfarande att göra och ångra."
+  },
+  {
+    title: "Makulera",
+    icon: { glyph: "void", tone: "void" },
+    text: "Markerar anmälan som makulerad. Posten ligger kvar."
+  },
+  {
+    title: "Ångra makulering",
+    icon: { glyph: "undo", tone: "undo" },
+    text: "Tar bort makuleringsmarkeringen. Visas bara på makulerade poster."
+  },
+  {
+    title: "Summering",
+    text: "Antal betalande online och Totala intäkter online är betalda biljetter minus återbetalningar. Makulering ändrar inte intäkterna. Antal gratis är bekräftade anmälningar på 0 kr, helt återbetalda biljetter och manuella poster på 0 kr som inte är betalda externt och inte makulerade. Antal manuellt betalande är manuella poster över 0 kr. Totalt antal är online, manuellt betalande och gratis. Makulerade räknas inte med. Manuella belopp ingår inte i totalen och visas i stället under Antal manuellt betalande och Manuella betalningar."
+  },
+  {
+    title: "Pris",
+    text: "Under biljettpriset står hur mycket som återbetalats, om en hel- eller delåterbetalning har gjorts."
+  }
+];
+
 function SectionVisibilityToggle({ name, checked, onChange, invertName, invertChecked }) {
   return (
     <div className="section-visibility-control">
@@ -2884,7 +3422,7 @@ function EventVatRateField({ value, onChange, onOpenHelp, showHeading = true }) 
         <aside className="admin-vat-rate-aside" aria-label="Hjälp om momssatser">
           <div className="admin-vat-rate-help-card">
             <span className="admin-vat-rate-help-icon" aria-hidden="true">
-              ?
+              <HelpGlyph />
             </span>
             <p className="admin-vat-rate-help-lead">Osäker vilken sats som gäller?</p>
             <p className="muted admin-vat-rate-help-text">
@@ -4896,6 +5434,7 @@ const AdminPage = () => {
   const [deviceCode, setDeviceCode] = useState("");
   const [deviceCodeLoading, setDeviceCodeLoading] = useState(false);
   const [events, setEvents] = useState([]);
+  const [ownEventsLoaded, setOwnEventsLoaded] = useState(false);
   const [sharedEvents, setSharedEvents] = useState([]);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [eventShares, setEventShares] = useState([]);
@@ -4997,7 +5536,6 @@ const AdminPage = () => {
   const [voidModal, setVoidModal] = useState(null);
   const [voidSubmitting, setVoidSubmitting] = useState(false);
   const [receiptModal, setReceiptModal] = useState(null);
-  const [bookingsInfoModalOpen, setBookingsInfoModalOpen] = useState(false);
   const [manualBookingOpen, setManualBookingOpen] = useState(false);
   const [manualBookingSaving, setManualBookingSaving] = useState(false);
   const [manualBookingError, setManualBookingError] = useState("");
@@ -5047,6 +5585,9 @@ const AdminPage = () => {
   const [statusSubTab, setStatusSubTab] = useState("visitors");
   const [serviceFeeTierFormRows, setServiceFeeTierFormRows] = useState(() => serviceFeeTiersToFormRows());
   const [serviceFeeTierLines, setServiceFeeTierLines] = useState(() => buildServiceFeeTierLines());
+  const [serviceFeeTiers, setServiceFeeTiersState] = useState(null);
+  const [publicPayoutFee, setPublicPayoutFee] = useState(null);
+  const [publicTicketPriceCap, setPublicTicketPriceCap] = useState({ loaded: false, maxAmount: null });
   const [serviceFeeTierLoading, setServiceFeeTierLoading] = useState(false);
   const [serviceFeeTierSaving, setServiceFeeTierSaving] = useState(false);
   const [serviceFeeTierMessage, setServiceFeeTierMessage] = useState("");
@@ -5921,6 +6462,7 @@ const AdminPage = () => {
     }
     const data = await response.json();
     setEvents(data.events || []);
+    setOwnEventsLoaded(true);
   };
 
   const loadSharedEvents = async (authToken) => {
@@ -6237,6 +6779,7 @@ const AdminPage = () => {
       setPricesAdmin([]);
       setDiscounts([]);
       setEvents([]);
+      setOwnEventsLoaded(false);
       setSharedEvents([]);
       setShareModalOpen(false);
       setSelectedEventId("");
@@ -6278,6 +6821,17 @@ const AdminPage = () => {
   }, [token, selectedEventId, ownSelectedEvent?.id, adminSection]);
 
   const adminSectionFromUrlApplied = useRef(false);
+  useEffect(() => {
+    if (!token) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") !== "guide") return;
+    setSelectedEventId("");
+    setAdminSection("help");
+    params.delete("view");
+    const search = params.toString();
+    window.history.replaceState({}, "", `/admin${search ? `?${search}` : ""}`);
+  }, [token]);
+
   useEffect(() => {
     if (!token || adminSectionFromUrlApplied.current) {
       return;
@@ -7232,8 +7786,33 @@ const AdminPage = () => {
   useEffect(() => {
     fetchServiceFeeTiers(API_BASE)
       .then((tiers) => {
+        setServiceFeeTiersState(tiers);
         setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
         setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
+      })
+      .catch(() => {
+        setServiceFeeTiersState(getServiceFeeTiers());
+      });
+    fetch(`${API_BASE}/payout-fee`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!data?.ok) return;
+        setPublicPayoutFee({
+          amount: data.amountExclVat,
+          vatRate: data.vatRatePercent,
+          amountInclVat: data.amountInclVat
+        });
+      })
+      .catch(() => {});
+    fetch(`${API_BASE}/ticket-price-cap`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!data?.ok) return;
+        const max = data.maxAmount == null ? null : Number(data.maxAmount);
+        setPublicTicketPriceCap({
+          loaded: true,
+          maxAmount: Number.isFinite(max) && max >= 0 ? Math.round(max) : null
+        });
       })
       .catch(() => {});
   }, []);
@@ -7250,6 +7829,7 @@ const AdminPage = () => {
         throw new Error(data.error || "Kunde inte ladda serviceavgiftsnivåer.");
       }
       const tiers = setServiceFeeTiers(data.tiers || []);
+      setServiceFeeTiersState(tiers);
       setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
       setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
     } catch (err) {
@@ -7335,6 +7915,7 @@ const AdminPage = () => {
         throw new Error(data.error || "Kunde inte spara serviceavgiftsnivåer.");
       }
       const tiers = setServiceFeeTiers(data.tiers || validation.tiers);
+      setServiceFeeTiersState(tiers);
       setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
       setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
       setServiceFeeTierMessage("Serviceavgiftsnivåerna sparades.");
@@ -11168,6 +11749,24 @@ const AdminPage = () => {
     : "Momsbefriad";
 
   if (!token) {
+    const viewParam = new URLSearchParams(window.location.search).get("view");
+    if (viewParam === "guide") {
+      return (
+        <div className="page">
+          <div className="section help-section">
+            <HelpQuickGuide
+              serviceFeeLines={serviceFeeTierLines}
+              serviceFeeTiers={serviceFeeTiers}
+              payoutFee={publicPayoutFee}
+              ticketPriceCap={publicTicketPriceCap}
+              onBack={() => {
+                window.location.href = "/";
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
     const showSignup = authView === "signup";
     const showForgot = authView === "forgot";
     const showDeviceCode = authView === "device-code";
@@ -15061,7 +15660,56 @@ const AdminPage = () => {
           </div>
         ) : null}
         {token && adminSection === "payout" ? (
-          <div className="section">
+          <div className="section payout-section">
+            <HelpPopupButton
+              label="Utbetalning"
+              title="Utbetalningar"
+              wide
+              images={[
+                { src: "/help-payout-1.png", alt: "Exempel: begära utbetalning" },
+                { src: "/help-payout-2.png?v=2", alt: "Exempel: godkänn villkor och skicka begäran om utbetalning" },
+                { src: "/help-payout-3.png", alt: "Exempel: utbetald utbetalning med kvitto" }
+              ]}
+              body={[
+                {
+                  title: "När kan du begära utbetalning?",
+                  text: "I fliken Utbetalning ser du intäkter per event. Utbetalning kan bara begäras efter att eventets slutdatum (plus eventuell fördröjning) har passerat."
+                },
+                {
+                  title: "Handläggningstid",
+                  text: "När du skickar in en förfrågan om utbetalning går den till vår ekonomiavdelning som behandlar utbetalningen inom cirka 10 dagar."
+                },
+                {
+                  title: "Välj event för utbetalning",
+                  text: "Markera ett eller flera event och begär utbetalning. Systemet räknar ihop intäkterna från de valda eventen och visar summa, eventuell avgift och nettoutbetalning."
+                },
+                {
+                  title: "Utbetalningsavgift",
+                  text: (
+                    <>
+                      Vid slututbetalning efter avslutat event dras en avgift på{" "}
+                      <strong>{(payoutSummary.payoutFeeAmount ?? 45).toLocaleString("sv-SE")} kr exkl. moms</strong> plus{" "}
+                      {payoutSummary.payoutFeeVatRatePercent ?? 25} % moms (totalt{" "}
+                      <strong>
+                        {(payoutSummary.payoutFeeAmountInclVat ??
+                          Math.round((payoutSummary.payoutFeeAmount ?? 45) * 1.25 * 100) / 100
+                        ).toLocaleString("sv-SE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{" "}
+                        kr inkl. moms
+                      </strong>
+                      ) per utbetalningsbegäran. Momsuppdelningen visas på utbetalningskvittot.
+                    </>
+                  )
+                },
+                {
+                  title: "Utbetalningskvitto (PDF)",
+                  text: "När du markerar en utbetalning som betald kan du ladda ner ett utbetalningskvitto som PDF. Där framgår antal bokningar, totalbelopp, moms, utbetalande och mottagande organisation, betalmetod och utbetalningsdatum."
+                },
+                {
+                  title: "Exempel",
+                  text: "Godkänn och skicka begäran om utbetalning, senare kan du ladda ner kvitto för transaktionerna nedan."
+                }
+              ]}
+            />
             <h2>Utbetalning</h2>
             <p className="muted">
               Här ser du intäkterna från betalda anmälningar för alla dina event. För att begära utbetalning måste du godkänna villkoren nedan och skicka begäran. Var noga med att du har angett rätt organisation och bankuppgifter i din profil.
@@ -15486,7 +16134,8 @@ const AdminPage = () => {
           </div>
         ) : null}
         {token && adminSection === "profile" ? (
-          <div className="section">
+          <div className="section profile-section">
+            <HelpPopupButton label="Profil" title="Profil" body={PROFILE_HELP} />
             <h2>Profil</h2>
             <form className="admin-form" onSubmit={handleProfileSubmit}>
               <div className="subscription-plan-box">
@@ -16032,374 +16681,29 @@ const AdminPage = () => {
           </div>
         ) : null}
         {token && adminSection === "help" ? (
-          <div className="section help-guide">
-            <h2>Hjälp – kom igång med Kyrkevent.se</h2>
-            <p className="muted">
-              Här följer en genomgång av hur du sätter upp ett event från start till mål: profil, framsida, eventinställningar,
-              betalningar, utbetalningar, incheckning och anonymisering.
-            </p>
-            <p>
-              <strong>Exempel.</strong> Så här kan en färdig anmälningssida se ut för deltagaren:{" "}
-              <a href="https://www.kyrkevent.se/e/kyrkokonsert-gqarszlxozheaqdilvcx" target="_blank" rel="noreferrer">
-                Kyrkokonsert
-              </a>
-              .
-            </p>
-
-            <h3>1. Börja med profilen</h3>
-            <ul>
-              <li>
-                <strong>Organisation och uppgifter</strong> – fyll i organisationsnamn, organisationsnummer, adress och kontaktuppgifter.
-                Dessa används som säljare på kvitton och i utbetalningskvitton.
-              </li>
-              <li>
-                <strong>Bank-/BG-uppgifter</strong> – ange BG/IBAN m.m. korrekt, det är hit utbetalningarna går när du begär utbetalning.
-              </li>
-              <li>
-                <strong>Profil-ID</strong> – skapas automatiskt, 5 tecken. Det används bl.a. i betalningar (t.ex. som första del i
-                referensen till betalningsleverantören).
-              </li>
-              <li>
-                <strong>Abonnemang</strong> – alla konton får Bas vid registrering med biljettpriser och onlinebetalning. Serviceavgift tas ut per beställning enligt pristrappan. Premium (0 kr i 12 mån, därefter 1995kr/år) kan köpas för utökad funktionalitet framöver.
-              </li>
-            </ul>
-
-            <p>
-              Eventet skapar du under <strong>Hem</strong>. Ange namn och datum där. Namnet går inte att ändra i efterhand. Datum styr
-              när anmälan stängs och när utbetalning kan ske. Själva sidan bygger du sedan i menyerna <strong>Framsida</strong> och{" "}
-              <strong>Eventinställningar</strong>. Båda har flikar.
-            </p>
-
-            <h3>2. Framsida</h3>
-            <p className="muted">
-              Flikarna under Framsida är delarna på den publika sidan. De flesta kan aktiveras eller döljas, och flera rubriker kan bytas ut.
-            </p>
-            <h4>Sektionsordning</h4>
-            <p>Styr i vilken ordning sektionerna visas. Flytta med pilarna.</p>
-            <h4>Eventbeskrivning</h4>
-            <p>Rubrik och brödtext överst på sidan. Texten kan formateras med fetstil, listor och länkar.</p>
-            <h4>Call to action</h4>
-            <p>Knappen som leder till anmälan. Här sätter du knapptext och bredd, eller döljer knappen.</p>
-            <h4>Program</h4>
-            <p>Programpunkter med tid och beskrivning.</p>
-            <h4>FAQ</h4>
-            <p>Frågor och svar. Rubriken på sidan kan bytas ut.</p>
-            <h4>Personer</h4>
-            <p>Medverkande med bild och text. Rubriken kan bytas ut.</p>
-            <h4>Partner</h4>
-            <p>Logotyper och länkar till partners. Rubriken kan bytas ut.</p>
-            <h4>Galleri</h4>
-            <p>Bilder från eventet. Rubriken kan bytas ut.</p>
-            <h4>Plats</h4>
-            <p>Adress och beskrivning. Använd adressförslagen (gata, nummer, ort) så att platsen blir tydlig.</p>
-            <h4>Kontakt</h4>
-            <p>Organisation, adress, telefon, e-post, hemsida och valfri text. Bara ifyllda fält visas.</p>
-
-            <h3>3. Eventinställningar</h3>
-            <p className="muted">
-              Flikarna under Eventinställningar styr anmälan och utseende. Statistik har en egen flik.
-            </p>
-            <h4>Inställningar</h4>
-            <ul>
-              <li>
-                <strong>Senaste anmälningsdag</strong> – stäng anmälan ett visst datum, även om eventet är senare. Lämnas rutan tom används
-                eventdatum. Efter datumet är anmälan stängd.
-              </li>
-              <li>
-                <strong>Text i bekräftelsemail</strong> – valfri text som läggs till i bekräftelsen, både för vanliga anmälningar och biljetter.
-              </li>
-              <li>
-                <strong>Bild och video</strong> – vad som visas högst upp på sidan. Vid video används den uppladdade stillbilden som länkförhandsvisning när eventlänken delas.
-              </li>
-              <li>
-                <strong>Språk</strong> – visa eller dölj Google-översättning, och välj om besökaren ska mötas av svenska eller engelska.
-              </li>
-              <li>
-                <strong>Tema</strong> – färgtema för sidan. Förhandsgranska för att se hur deltagaren möter sidan.
-              </li>
-              <li>
-                <strong>Momssats</strong> – vilken moms som gäller för biljetterna till eventet.
-              </li>
-            </ul>
-            <h4>Biljetter</h4>
-            <ul>
-              <li>
-                <strong>Vanlig anmälan</strong> – lägger du inte upp någon biljett visas inget val. Deltagaren fyller i formuläret och skickar
-                in anmälan, utan biljettval och utan betalning.
-              </li>
-              <li>
-                <strong>Biljettpriser</strong> – lägg till biljetter (t.ex. vuxen, ungdom, tidig bokning) med pris och valfritt maxantal.
-                En biljett kan inaktiveras utan att tas bort. När 5 eller färre finns kvar visas ”Fåtal biljetter kvar”, och vid 0 visas ”Slutsålt”.
-                Vid onlinebetalning tas en serviceavgift ut av deltagaren (se avsnitt 6).
-              </li>
-              <li>
-                <strong>Rabattkoder</strong> – koden gäller det här eventet. Samma kod (t.ex. EARLYBIRD) kan användas på flera event utan att krocka.
-              </li>
-            </ul>
-            <h4>Formulär</h4>
-            <ul>
-              <li>
-                <strong>Standardfält</strong> – namn och e-post visas alltid. Telefon, ort, organisation och rabattkod kan visas eller döljas.
-              </li>
-              <li>
-                <strong>Liten textbox och större textbox</strong> – korta respektive längre svar, högst 200 respektive 1 000 tecken.
-                Båda kan göras obligatoriska och kan tas med i bekräftelsemailet.
-              </li>
-              <li>
-                <strong>Checkbox</strong> – en kryssruta. Kan göras obligatorisk.
-              </li>
-              <li>
-                <strong>Checkbox flerval</strong> – fältnamnet blir rubrik. Alternativen lägger du till med plusknappen (minst två, högst 20).
-                Ange lägst antal som måste kryssas i och högst antal som får kryssas i. 0 som lägst betyder att fältet är valfritt. 1 eller mer
-                betyder att minst så många alternativ måste väljas. När max är nått går det inte att kryssa i fler förrän ett val tas bort.
-                Flervalet tar en egen rad på formuläret.
-              </li>
-              <li>
-                <strong>Rullgardinsmeny</strong> – fältnamnet blir etikett. Besökaren väljer ett av alternativen (upp till 50). Fältet kan göras obligatoriskt.
-              </li>
-              <li>
-                <strong>Radioknappar</strong> – fältnamnet blir rubrik. Alternativen lägger du till med plusknappen (minst två, högst 20).
-                Besökaren kan välja ett alternativ. Fältet kan göras obligatoriskt och tar en egen rad på formuläret.
-              </li>
-              <li>
-                <strong>Informations text och radbrytning</strong> – text som bara visas på formuläret, respektive en tom rad som delar upp fälten.
-                De sparar inget svar och syns inte i bokningslistan.
-              </li>
-              <li>
-                <strong>Bekräftelsemail</strong> – för checkbox, checkbox flerval, radioknappar, rullgardinsmeny och textboxar kan du kryssa i
-                ”Inkludera information i bekräftelsemail”. Svaret läggs då under välkomsttexten i bekräftelsen.
-                För informations text och radbrytning är valet inaktivt.
-              </li>
-              <li>
-                <strong>Ordning</strong> – ändras med pilarna i listan eller genom att dra fälten i förhandsvisningen. De flesta fält kan ligga två i bredd.
-                Informations text, radbrytning, checkbox flerval och radioknappar tar en egen rad.
-              </li>
-            </ul>
-            <h4>Sociala medier</h4>
-            <p>
-              Länkar till era profiler. Aktivera de plattformar som ska synas och välj ikonernas form och färg. Placeringen på framsidan
-              styrs under Framsida, fliken Sektionsordning.
-            </p>
-            <h3>Statistik</h3>
-            <p>
-              Egen flik till höger om Eventinställningar, med underflikarna Biljettval, Formulärsvar och Besökare.
-            </p>
-
-            <h3>4. Publicera och dela din sida</h3>
-            <ul>
-              <li>
-                <strong>Förhandsgranska event</strong> – använd knappen för att se sidan som deltagare ser den.
-              </li>
-              <li>
-                <strong>Länk att dela</strong> – URL:en till förhandsgranskningen är samma länk som du delar på webb, sociala medier eller
-                i utskick.
-              </li>
-            </ul>
-
-            <h3>5. Bokningar, betalningar och kvitton</h3>
-            <ul>
-              <li>
-                <strong>Bokningslista</strong> – under Bokningar ser du alla anmälningar.
-                <ul>
-                  <li>
-                    <strong>Kolumner</strong> – textfält, textrutor, kryssrutor, flerval, rullgardiner och radioknappar kan visas som kolumner.
-                    Kryssrutor visas som Ja eller Nej. Flervalsfält visas från start, med de valda alternativen åtskilda med kommatecken.
-                    Radioknappar visas också från start, en kolumn per fältnamn med det alternativ som valdes.
-                    Övriga egna fält är dolda tills du tar fram dem under Visa/dölj kolumner. Informations text och radbrytning syns inte i listan.
-                  </li>
-                  <li>
-                    <strong>Filter i flervalskolumnen</strong> – tratt-ikonen i kolumnrubriken. Första klicket på ett alternativ kräver att det är valt,
-                    andra klicket utesluter det och tredje klicket tar bort filtret. Flera alternativ i samma grupp gäller samtidigt, och filter i flera
-                    kolumner kombineras.
-                  </li>
-                  <li>
-                    <strong>Excel</strong> – när du exporterar kan du kryssa i Egna kolumner för flervalsalternativen. Utan den rutan hamnar valen i en
-                    kolumn med kommatecken. Med rutan ikryssad blir varje alternativ en egen kolumn med Ja eller Nej.
-                  </li>
-                </ul>
-              </li>
-              <li>
-                <strong>Betalstatus</strong> – betalda, väntande, avbrutna m.m. visas som tydliga statuspiller i listan.
-              </li>
-              <li>
-                <strong>Kvitton</strong> – deltagaren får kvitto via e-post. På sidan efter betalning visas samma information: säljare,
-                ordernummer, belopp, eventuell serviceavgift och moms.
-              </li>
-            </ul>
-
-            <h3>6. Avgifter i biljett- och betalprocessen</h3>
-            <ul>
-              <li>
-                <strong>Biljettpris</strong> – det pris du anger på biljetten är det pris som deltagaren utgår från innan eventuella
-                avgifter läggs till.
-              </li>
-              <li>
-                <strong>Serviceavgift</strong> – vid onlinebetalning tas en serviceavgift ut per beställning (efter eventuell rabatt).
-                Avgiften betalas av deltagaren och ingår inte i din utbetalning. Nivåerna baseras på biljettbeloppet:
-                <ul>
-                  {serviceFeeTierLines.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-                Vid flera biljetter i samma beställning baseras avgiften på det totala biljettbeloppet efter rabatt. Avgiften
-                visas tydligt för deltagaren på betalningssidan och i kvittot.
-              </li>
-              <li>
-                <strong>Sammanställning</strong> – i betalningsbekräftelsen (och kvittot på e-post) ser deltagaren uppdelning mellan
-                biljettbelopp, serviceavgift, eventuell rabatt, moms och totalbelopp.
-              </li>
-            </ul>
-
-            <h3>7. Utbetalningar</h3>
-            <ul>
-              <li>
-                <strong>När kan du begära utbetalning?</strong> – i fliken Utbetalning ser du intäkter per event. Utbetalning kan bara
-                begäras efter att eventets slutdatum (plus eventuell fördröjning) har passerat.
-              </li>
-              <li>
-                <strong>Handläggningstid</strong> – när du skickar in en förfrågan om utbetalning går den till vår ekonomiavdelning som
-                behandlar utbetalningen inom cirka 10 dagar.
-              </li>
-              <li>
-                <strong>Välj event för utbetalning</strong> – markera ett eller flera event och begär utbetalning. Systemet räknar
-                ihop intäkterna från de valda eventen och visar summa, eventuell avgift och nettoutbetalning.
-              </li>
-              <li>
-                <strong>Utbetalningsavgift</strong> – vid slututbetalning efter avslutat event dras en avgift på{" "}
-                <strong>{(payoutSummary.payoutFeeAmount ?? 45).toLocaleString("sv-SE")} kr exkl. moms</strong> plus{" "}
-                {payoutSummary.payoutFeeVatRatePercent ?? 25} % moms (totalt{" "}
-                <strong>
-                  {(payoutSummary.payoutFeeAmountInclVat ??
-                    Math.round((payoutSummary.payoutFeeAmount ?? 45) * 1.25 * 100) / 100
-                  ).toLocaleString("sv-SE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{" "}
-                  kr inkl. moms
-                </strong>
-                ) per utbetalningsbegäran. Momsuppdelningen visas på utbetalningskvittot.
-              </li>
-              <li>
-                <strong>Utbetalningskvitto (PDF)</strong> – när du markerar en utbetalning som betald kan du ladda ner ett
-                utbetalningskvitto som PDF. Där framgår antal bokningar, totalbelopp, moms, utbetalande och mottagande organisation,
-                betalmetod och utbetalningsdatum.
-              </li>
-              <li>
-                <span>
-                  Godkänn och skicka begäran om utbetalning, senare kan du ladda ner kvitto för transaktionerna nedan
-                </span>
-                <div
-                  style={{
-                    marginTop: "0.5rem",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "0.5rem"
-                  }}
-                >
-                  <img
-                    src="/help-payout-1.png"
-                    alt="Exempel: begära utbetalning"
-                    style={{ maxWidth: "66%", borderRadius: "6px" }}
-                  />
-                  <img
-                    src="/help-payout-2.png"
-                    alt="Exempel: lista över pågående/begärda utbetalningar"
-                    style={{ maxWidth: "66%", borderRadius: "6px" }}
-                  />
-                  <img
-                    src="/help-payout-3.png"
-                    alt="Exempel: utbetald utbetalning med kvitto"
-                    style={{ maxWidth: "66%", borderRadius: "6px" }}
-                  />
-                </div>
-              </li>
-            </ul>
-
-            <h3>8. Anonymisering av bokningar och GDPR</h3>
-            <p className="muted" style={{ marginTop: 0 }}>
-              GDPR (EU:s dataskyddsförordning) styr hur personuppgifter får behandlas. Plattformen följer principer om
-              minimering, lagringsbegränsning och rätt till radering. Här beskrivs vad deltagare och arrangör godkänner samt
-              vilka åtgärder som finns.
-            </p>
-            <ul>
-              <li>
-                <strong>Vad deltagaren (köparen) godkänner</strong> – vid bokning accepterar deltagaren att sina uppgifter
-                (namn, e-post, telefon m.m.) används för att hantera anmälan, betalning, kvitto och eventuell kommunikation
-                kring eventet. Uppgifterna lagras så länge det behövs för dessa ändamål och enligt plattformens rutiner
-                (inklusive anonymisering efter utbetalning).
-              </li>
-              <li>
-                <strong>Vad arrangören (admin) godkänner</strong> – som arrangör ansvarar du för att behandla deltagarnas
-                personuppgifter lagligt och transparent. Du ska endast använda uppgifterna för att genomföra eventet och
-                utbetalning, och följa riktlinjerna för anonymisering så att uppgifter inte behålls längre än nödvändigt.
-              </li>
-              <li>
-                <strong>GDPR-principer och åtgärder</strong> – minimering (endast nödvändiga uppgifter), lagringsbegränsning
-                (uppgifter tas bort eller anonymiseras när de inte längre behövs), och rätt till radering respekteras.
-                Anonymisering är en åtgärd som gör att personuppgifter ersätts eller tas bort så att personen inte kan
-                identifieras, medan aggregerad statistik (antal bokningar, belopp) fortfarande kan användas för redovisning.
-              </li>
-              <li>
-                <strong>När sker anonymisering?</strong> – anonymisering sker som rutinåtgärd tidigast 60 dagar efter eventets
-                slutdatum och efter att relevanta utbetalningar är genomförda.
-              </li>
-              <li>
-                <strong>Vad innebär anonymisering i systemet?</strong> – personuppgifter som namn, e-post m.m. tas bort eller
-                ersätts så att individen inte längre kan identifieras. Summerad statistik (antal, belopp) kan fortfarande
-                användas.
-              </li>
-            </ul>
-
-            <h3>9. QR-kod incheckning</h3>
-            <p>
-              I dörren skannas deltagarnas QR-koder med kameran. Du som arrangör startar det i fliken QR-kod incheckning med
-              knappen <strong>Starta QR-incheckning från denna enhet</strong>. Andra som ska hjälpa till behöver inte ditt lösenord.
-            </p>
-            <ul>
-              <li>
-                <strong>Fliken QR-kod incheckning</strong> – på eventet finns en länk och en pinkod. Länken ger bara incheckning för det
-                eventet, inte resten av admin.
-              </li>
-              <li>
-                <strong>När länken fungerar</strong> – från två dagar före eventets startdatum till och med eventets sista dag.
-                Tidigare än så står det att incheckningen inte är öppen ännu. Dagen efter eventet har länken gått ut och går inte att använda.
-                Ett försök utanför de dagarna räknas inte som fel pinkod. Knappen Starta QR-incheckning från denna enhet, som du själv använder, påverkas inte.
-              </li>
-              <li>
-                <strong>Så använder hjälparen länken</strong> – öppna länken och fyll i pinkoden en gång på den mobilen. Därefter kan kameran
-                användas för att skanna QR-koder, söka och checka in.
-              </li>
-              <li>
-                <strong>Formulärsvar vid incheckning</strong> – när en biljett har ifyllda kryssrutor, flerval eller textrutor syns en liten
-                infoknapp till höger om namnet. Tryck på den för att läsa svaren. Rutan går att scrolla om det är mycket text.
-              </li>
-              <li>
-                <strong>Skicka via e-post</strong> – fyll i en adress så skickas den aktuella länken och pinkoden.
-              </li>
-              <li>
-                <strong>Skapa ny länk och pinkod</strong> – ersätter de nuvarande. Den gamla länken slutar fungera, och den som har den behöver
-                få en ny giltig länk.
-              </li>
-              <li>
-                <strong>Fel pinkod</strong> – efter 10 felaktiga försök låses länken. En lyckad inloggning nollställer räknaren. En låst länk
-                låses upp genom att du skapar en ny länk och pinkod.
-              </li>
-            </ul>
-
-            <p className="muted" style={{ marginTop: "1.5rem" }}>
-              Om du är osäker på något steg: börja alltid med att kontrollera att profilen är komplett, därefter att eventet har rätt
-              datum, plats och biljetter, och titta sedan i flikarna Bokningar och Utbetalning för detaljer kring betalningar och
-              utbetalningar.
-            </p>
-
-            <div className="admin-help-contact">
-              <h3>Problem eller frågor?</h3>
-              <p className="muted" style={{ marginTop: 0 }}>
-                Om något inte fungerar som det ska, hör av dig så hjälper vi dig.
-              </p>
-              <p>
-                E-post: <a href="mailto:kontakt@lonetec.se">kontakt@lonetec.se</a>
-                <br />
-                Telefon: <a href="tel:+46101998640">010-199 86 40</a>
-              </p>
-            </div>
+          <div className="section help-section">
+            <HelpQuickGuide
+              serviceFeeLines={serviceFeeTierLines}
+              serviceFeeTiers={serviceFeeTiers}
+              ticketPriceCap={publicTicketPriceCap}
+              payoutFee={
+                publicPayoutFee ??
+                (payoutSummary.payoutFeeAmount != null
+                  ? {
+                      amount: payoutSummary.payoutFeeAmount,
+                      vatRate: payoutSummary.payoutFeeVatRatePercent ?? 25,
+                      amountInclVat:
+                        payoutSummary.payoutFeeAmountInclVat ??
+                        Math.round(payoutSummary.payoutFeeAmount * 1.25 * 100) / 100
+                    }
+                  : null)
+              }
+              onBack={() => {
+                setSelectedEventId("");
+                setAdminSection("home");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            />
           </div>
         ) : null}
         {token && selectedEventId && adminSection !== "profile" && adminSection !== "help" ? (
@@ -16583,15 +16887,24 @@ const AdminPage = () => {
             {token && !selectedEventId ? (
               <div className="admin-events">
                 <div className="admin-events-top-row">
-                  <div className="admin-info-text">
-                    <p style={{ marginTop: 0, fontWeight: 600 }}>Skapa ditt nya event här!</p>
-                    <ul style={{ marginBottom: 0, paddingLeft: "1.25rem" }}>
-                      <li>Var noga med att ange rätt namn eftersom det inte går att ändra efteråt.</li>
-                      <li>Ange specifikt datum för när ditt event äger rum.</li>
-                      <li>Glöm inte att ha din profil uppdaterad med samtliga uppgifter innan du börjar skapa event.</li>
-                      <li>I menyn efter att du har gått in på ditt skapade event kan du ändra färger, lägga till formulär, skapa biljetter och rabattkoder m.m.</li>
-                      <li>När du är klar med ditt event – Klicka på Förhandsgranska event – Detta är också den länk som du skall dela med dig av för anmälan</li>
-                    </ul>
+                  <div className="admin-events-intro">
+                    <button
+                      type="button"
+                      className={`admin-quick-guide-button${ownEventsLoaded && events.length === 0 ? " is-attention" : ""}`}
+                      onClick={() => {
+                        setAdminSection("help");
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      <span className="admin-quick-guide-button-icon" aria-hidden="true">
+                        <HelpGlyph />
+                      </span>
+                      <span className="admin-quick-guide-button-text">
+                        <span className="admin-quick-guide-button-label">Snabbguide</span>
+                        <span className="admin-quick-guide-button-hint">Så kommer du igång</span>
+                      </span>
+                    </button>
+                    <h2 className="admin-events-heading">Dina event</h2>
                   </div>
                   <div className="admin-events-plan-wrap">
                     <div className="admin-events-plan-card admin-events-message-card">
@@ -16709,7 +17022,6 @@ const AdminPage = () => {
                       document.body
                     )
                   : null}
-                <h2>Dina event</h2>
                 <form className="admin-form admin-new-event-form" onSubmit={handleEventSubmit}>
                   <div className="admin-new-event-row">
                     <label className="field admin-new-event-name">
@@ -16794,6 +17106,7 @@ const AdminPage = () => {
                 </form>
                 {events.length > 0 ? (
                   <>
+                  <hr className="admin-events-divider" />
                   <div className="admin-event-list-filter">
                     <div className="field-row">
                       <label className="field">
@@ -17167,7 +17480,15 @@ const AdminPage = () => {
 
           {token && selectedEventId && adminSection === "checkin" ? (
             <div className="section admin-checkin-access">
-              <h2>QR-kod incheckning</h2>
+              <div className="admin-checkin-access-head">
+                <h2>QR-kod incheckning</h2>
+                <HelpPopupButton
+                  inline
+                  label="QR-kod incheckning"
+                  title="QR-kod incheckning"
+                  body={CHECKIN_HELP}
+                />
+              </div>
               <p className="muted">
                 Skicka länken till den som ska hjälpa till i dörren. Pinkoden fylls i en gång på den mobilen.
                 Länken ger bara incheckning för det här eventet, inte resten av admin. Den fungerar från två dagar före
@@ -17348,7 +17669,14 @@ const AdminPage = () => {
                 ) : (
                   <span />
                 )}
-                {ownSelectedEvent ? (
+                <div className="admin-bookings-event-actions">
+                  <HelpPopupButton
+                    inline
+                    label="Bokningar"
+                    title="Bokningar, betalningar och kvitton"
+                    body={BOOKINGS_HELP}
+                  />
+                  {ownSelectedEvent ? (
                   <button
                     type="button"
                     className={`button button-outline admin-share-event-button${eventShares.length > 0 ? " is-active" : ""}`}
@@ -17376,7 +17704,8 @@ const AdminPage = () => {
                       <span className="admin-share-event-count">{eventShares.length}</span>
                     ) : null}
                   </button>
-                ) : null}
+                  ) : null}
+                </div>
               </div>
               <div className="admin-event-url-row">
                 <label className="field">
@@ -17395,15 +17724,6 @@ const AdminPage = () => {
               </div>
               <div className="admin-bookings-heading-row">
                 <h2>Bokningar</h2>
-                <button
-                  type="button"
-                  className="icon-button admin-bookings-info-button"
-                  onClick={() => setBookingsInfoModalOpen(true)}
-                  aria-label="Visa information om betalning, återbetalning och makulering"
-                  title="Hur fungerar betalning, återbetalning och makulering?"
-                >
-                  ℹ
-                </button>
               </div>
               <EventOverviewStats
                 paidCount={paidCount}
@@ -17874,211 +18194,6 @@ const AdminPage = () => {
                   </tbody>
                 </table>
               </div>
-            {bookingsInfoModalOpen ? (
-              <div className="modal-overlay" onClick={() => setBookingsInfoModalOpen(false)}>
-                <div
-                  className="modal admin-bookings-info-modal"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="bookings-info-title"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="modal-header">
-                    <h3 id="bookings-info-title">Betalning, återbetalning och makulering</h3>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      onClick={() => setBookingsInfoModalOpen(false)}
-                      aria-label="Stäng"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="modal-body admin-bookings-info-content">
-                    <section>
-                      <h4>Status i listan</h4>
-                      <ul>
-                        <li className="admin-bookings-info-item">
-                          <span className="status-pill admin-booking-payment-pill status-payment-ok admin-bookings-info-pill">
-                            Betald
-                          </span>
-                          <span>
-                            Biljetten är betald Online och räknas med i intäkter och utbetalningar.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="status-pill admin-booking-payment-pill status-payment-partial admin-bookings-info-pill">
-                            Delåterbetald
-                          </span>
-                          <span>
-                            En del av biljettpriset har återbetalats. Det återbetalda beloppet dras av i intäkter
-                            och utbetalningar.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="status-pill admin-booking-payment-pill status-payment-pending admin-bookings-info-pill">
-                            Återbetald
-                          </span>
-                          <span>
-                            Hela biljettpriset har återbetalats och räknas inte längre med i intäkter eller
-                            utbetalningar.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="status-pill admin-booking-payment-pill status-payment-void admin-bookings-info-pill">
-                            Makulerad
-                          </span>
-                          <span>
-                            Administrativ markering i listan. Makulerade anmälningar räknas inte med i antal
-                            betalande, antal gratis eller totalt antal.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="status-pill admin-booking-payment-pill status-payment-external admin-bookings-info-pill">
-                            Betald externt
-                          </span>
-                          <span>
-                            Biljetten är ikryssad som betald via ett annat system. Beloppet visas i listan men
-                            räknas inte med i totalen, kan inte återbetalas här och betalas inte ut till arrangören.
-                          </span>
-                        </li>
-                      </ul>
-                      <p className="field-hint">
-                        En post kan ha flera statusar samtidigt, till exempel
-                        <span className="admin-bookings-info-example">
-                          <span className="status-pill admin-booking-payment-pill status-payment-ok admin-bookings-info-pill">
-                            Betald
-                          </span>
-                          <span className="status-pill admin-booking-payment-pill status-payment-void admin-bookings-info-pill">
-                            Makulerad
-                          </span>
-                        </span>
-                      </p>
-                    </section>
-                    <section>
-                      <h4>Åtgärdskolumnen längst till höger</h4>
-                      <ul>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-manual" aria-hidden="true">
-                            <BookingInfoGlyph name="manual" />
-                          </span>
-                          <span>
-                            <strong>Manuell</strong> – posten är tillagd av en administratör. Ikonen visas bara på
-                            manuellt tillagda bokningar, i stället för kvittot.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-receipt" aria-hidden="true">
-                            <BookingInfoGlyph name="receipt" />
-                          </span>
-                          <span>
-                            <strong>Kvitto</strong> – visar uträkningen för just den bokningen. Därifrån kan du
-                            skicka kvittot igen till den registrerade e-postadressen.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-refund" aria-hidden="true">
-                            <BookingInfoGlyph name="refund" />
-                          </span>
-                          <span>
-                            <strong>Återbetala</strong> – öppnar dialog där du anger belopp. Pengarna går tillbaka
-                            via Mollie till kundens betalsätt. Detta kan inte ångras i systemet.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-void" aria-hidden="true">
-                            <BookingInfoGlyph name="void" />
-                          </span>
-                          <span>
-                            <strong>Makulera</strong> – markerar anmälan som makulerad i listan. Posten ligger kvar
-                            men visas överstruken med statusen Makulerad.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-undo" aria-hidden="true">
-                            <BookingInfoGlyph name="undo" />
-                          </span>
-                          <span>
-                            <strong>Ångra makulering</strong> – tar bort makuleringsmarkeringen. Visas bara på
-                            makulerade poster.
-                          </span>
-                        </li>
-                      </ul>
-                    </section>
-                    <section>
-                      <h4>Intäkter och utbetalningar</h4>
-                      <ul>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-summary" aria-hidden="true">
-                            <BookingInfoGlyph name="summary" />
-                          </span>
-                          <span>
-                            Summeringen ovanför listan baseras på betalda biljetter minus eventuella
-                            återbetalningar (<em>Antal betalande Online</em> och <em>Totala intäkter online</em>).
-                            <em>Antal gratis</em> räknar bekräftade anmälningar med biljettpris 0 kr, helt
-                            återbetalda biljetter och manuellt tillagda poster med pris 0 kr som inte är markerade som
-                            betalda externt (som inte är makulerade).
-                            <em>Antal manuellt betalande</em> räknar manuellt tillagda poster med ett biljettpris över 0 kr.
-                            <em>Totalt antal</em> är summan av betalande Online, manuellt betalande och gratis.
-                            Makulerade anmälningar räknas inte med.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-refund" aria-hidden="true">
-                            <BookingInfoGlyph name="refund" />
-                          </span>
-                          <span>
-                            Delåterbetalda biljetter räknas kvar under <em>Antal betalande Online</em> så länge det återstår
-                            intäkt efter återbetalningen.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-revenue" aria-hidden="true">
-                            <BookingInfoGlyph name="revenue" />
-                          </span>
-                          <span>
-                            <em>Totala intäkter online</em> baseras fortfarande på betalda biljetter minus återbetalningar och
-                            påverkas inte av makulering (samma som vid utbetalning). Belopp på manuellt tillagda poster,
-                            även när de är betalda externt, ingår inte, betalas inte ut och kan inte återbetalas. När det finns sådana
-                            belopp visas de i korten <em>Antal manuellt betalande</em> och <em>Manuella betalningar</em>.
-                          </span>
-                        </li>
-                        <li className="admin-bookings-info-item">
-                          <span className="admin-bookings-info-icon is-lock" aria-hidden="true">
-                            <BookingInfoGlyph name="lock" />
-                          </span>
-                          <span>
-                            Om utbetalning redan är begärd eller genomförd för eventet är återbetalning låst. Makulering
-                            går fortfarande att göra och ångra.
-                          </span>
-                        </li>
-                      </ul>
-                    </section>
-                    <section>
-                      <h4>Pris-kolumnen</h4>
-                      <div className="admin-bookings-info-item">
-                        <span className="admin-bookings-info-icon is-price" aria-hidden="true">
-                          <BookingInfoGlyph name="price" />
-                        </span>
-                        <p>
-                          Under biljettpriset visas texten <em>X,XX SEK återbetalt</em> om en hel- eller delåterbetalning
-                          har gjorts.
-                        </p>
-                      </div>
-                    </section>
-                  </div>
-                  <div className="modal-footer">
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={() => setBookingsInfoModalOpen(false)}
-                    >
-                      Stäng
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
             {refundModal ? (
               <div className="toaster-overlay" onClick={() => !refundSubmitting && setRefundModal(null)}>
                 <div
@@ -18777,7 +18892,8 @@ const AdminPage = () => {
                   ))}
                 </nav>
               </div>
-              <div className="admin-tabbed-frame__body">
+              <div className="admin-tabbed-frame__body frontpage-editor-body">
+              <FrontpageTabHelp key={frontpageTab} tabId={frontpageTab} />
               {frontpageTab === "order" ? (
               <div>
                 <h2>Sektionsordning på framsidan</h2>
@@ -19951,7 +20067,14 @@ const AdminPage = () => {
                   </button>
                 </nav>
               </div>
-              <div className="admin-tabbed-frame__body">
+              <div className="admin-tabbed-frame__body settings-editor-body">
+                <HelpPopupButton
+                  key={eventSettingsTab}
+                  label={SETTINGS_TAB_HELP[eventSettingsTab]?.label || "Eventinställningar"}
+                  title={SETTINGS_TAB_HELP[eventSettingsTab]?.label}
+                  lead={SETTINGS_TAB_HELP[eventSettingsTab]?.lead}
+                  body={SETTINGS_TAB_HELP[eventSettingsTab]?.body}
+                />
                 {eventSettingsTab === "general" ? (
                   <>
               {(() => {
