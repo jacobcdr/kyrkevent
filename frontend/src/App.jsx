@@ -7788,7 +7788,7 @@ const AdminPage = () => {
       .then((tiers) => {
         setServiceFeeTiersState(tiers);
         setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
-        setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
+        setServiceFeeTierLines(buildServiceFeeTierLines(tiers, publicTicketPriceCap.maxAmount));
       })
       .catch(() => {
         setServiceFeeTiersState(getServiceFeeTiers());
@@ -7817,6 +7817,13 @@ const AdminPage = () => {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!publicTicketPriceCap.loaded) return;
+    setServiceFeeTierLines(
+      buildServiceFeeTierLines(serviceFeeTiers || getServiceFeeTiers(), publicTicketPriceCap.maxAmount)
+    );
+  }, [publicTicketPriceCap, serviceFeeTiers]);
+
   const loadServiceFeeTierSettings = async (authToken) => {
     setServiceFeeTierLoading(true);
     setServiceFeeTierMessage("");
@@ -7831,7 +7838,7 @@ const AdminPage = () => {
       const tiers = setServiceFeeTiers(data.tiers || []);
       setServiceFeeTiersState(tiers);
       setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
-      setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
+      setServiceFeeTierLines(buildServiceFeeTierLines(tiers, publicTicketPriceCap.maxAmount));
     } catch (err) {
       setServiceFeeTierMessage(err.message || "Kunde inte ladda serviceavgiftsnivåer.");
     } finally {
@@ -7917,7 +7924,7 @@ const AdminPage = () => {
       const tiers = setServiceFeeTiers(data.tiers || validation.tiers);
       setServiceFeeTiersState(tiers);
       setServiceFeeTierFormRows(serviceFeeTiersToFormRows(tiers));
-      setServiceFeeTierLines(buildServiceFeeTierLines(tiers));
+      setServiceFeeTierLines(buildServiceFeeTierLines(tiers, publicTicketPriceCap.maxAmount));
       setServiceFeeTierMessage("Serviceavgiftsnivåerna sparades.");
     } catch (err) {
       setServiceFeeTierMessage(err.message || "Kunde inte spara serviceavgiftsnivåer.");
@@ -22371,8 +22378,18 @@ function App() {
   const heroBackground = resolveHeroBackground(hero);
 
   useEffect(() => {
-    fetchServiceFeeTiers(API_BASE)
-      .then((tiers) => setServiceFeeTierLines(buildServiceFeeTierLines(tiers)))
+    Promise.all([
+      fetchServiceFeeTiers(API_BASE),
+      fetch(`${API_BASE}/ticket-price-cap`)
+        .then((response) => (response.ok ? response.json() : null))
+        .catch(() => null)
+    ])
+      .then(([tiers, capData]) => {
+        const max = capData?.ok && capData.maxAmount != null ? Number(capData.maxAmount) : null;
+        setServiceFeeTierLines(
+          buildServiceFeeTierLines(tiers, Number.isFinite(max) && max >= 0 ? Math.round(max) : null)
+        );
+      })
       .catch(() => {});
   }, []);
 

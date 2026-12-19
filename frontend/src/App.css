@@ -9413,6 +9413,10 @@ button.admin-booking-void-button:hover {
   max-width: 46rem;
 }
 
+.quick-guide {
+  container-type: inline-size;
+}
+
 .quick-guide-journey {
   display: flex;
   flex-wrap: wrap;
@@ -9482,6 +9486,39 @@ button.admin-booking-void-button:hover {
 .quick-guide-journey-arrow svg {
   width: 1.35rem;
   height: 0.8rem;
+}
+
+@container (min-width: 861px) {
+  .quick-guide-journey {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 0.35rem 0;
+    padding: 0.85rem 0.55rem;
+  }
+
+  .quick-guide-journey-item {
+    min-width: 0;
+    gap: 0.05rem;
+  }
+
+  .quick-guide-journey-link {
+    min-width: 0;
+    padding: 0.15rem 0.05rem;
+  }
+
+  .quick-guide-journey-label {
+    max-width: 6.3rem;
+    font-size: 0.72rem;
+  }
+
+  .quick-guide-journey-arrow {
+    width: 1.15rem;
+    flex: 0 0 auto;
+  }
+
+  .quick-guide-journey-arrow svg {
+    width: 1.15rem;
+  }
 }
 
 .quick-guide-flow {
@@ -9707,10 +9744,6 @@ button.admin-booking-void-button:hover {
     display: grid;
   }
 
-  .quick-guide-journey {
-    justify-content: center;
-  }
-
   .quick-guide-reference-box {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -9721,6 +9754,46 @@ button.admin-booking-void-button:hover {
 
   .quick-guide-tools {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 860px) {
+  .quick-guide-journey {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 9.6rem));
+    justify-content: center;
+    justify-items: stretch;
+    align-items: start;
+    gap: 1.05rem 2.4rem;
+    padding: 1.05rem 0.75rem 1.15rem;
+  }
+
+  .quick-guide-journey-item {
+    position: relative;
+    justify-content: center;
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  .quick-guide-journey-link {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .quick-guide-journey-label {
+    max-width: 9.2rem;
+  }
+
+  .quick-guide-journey-arrow {
+    position: absolute;
+    top: 0.85rem;
+    right: -1.8rem;
+    margin-top: 0;
+    width: 1.2rem;
+  }
+
+  .quick-guide-journey-item:nth-child(2n) .quick-guide-journey-arrow {
+    display: none;
   }
 }
 

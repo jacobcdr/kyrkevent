@@ -91,9 +91,13 @@ export const calcServiceFeeAmount = (ticketAmount, tiers = activeServiceFeeTiers
   return 0;
 };
 
-export const formatServiceFeeTierLabel = (tier) => {
+export const formatServiceFeeTierLabel = (tier, displayMaxAmount = null) => {
   const feeLabel = `${tier.fee} kr`;
   if (tier.maxAmount == null) {
+    const cap = Number(displayMaxAmount);
+    if (Number.isFinite(cap) && cap >= tier.minAmount) {
+      return `Från ${tier.minAmount.toLocaleString("sv-SE")} kr till ${Math.round(cap).toLocaleString("sv-SE")} kr: ${feeLabel}`;
+    }
     return `Från ${tier.minAmount.toLocaleString("sv-SE")} kr: ${feeLabel}`;
   }
   if (tier.minAmount <= 0) {
@@ -102,8 +106,8 @@ export const formatServiceFeeTierLabel = (tier) => {
   return `${tier.minAmount.toLocaleString("sv-SE")}–${tier.maxAmount.toLocaleString("sv-SE")} kr: ${feeLabel}`;
 };
 
-export const buildServiceFeeTierLines = (tiers = activeServiceFeeTiers) =>
-  normalizeServiceFeeTiers(tiers).map((tier) => formatServiceFeeTierLabel(tier));
+export const buildServiceFeeTierLines = (tiers = activeServiceFeeTiers, displayMaxAmount = null) =>
+  normalizeServiceFeeTiers(tiers).map((tier) => formatServiceFeeTierLabel(tier, displayMaxAmount));
 
 export const serviceFeeTiersToFormRows = (tiers = activeServiceFeeTiers) =>
   normalizeServiceFeeTiers(tiers).map((tier) => ({

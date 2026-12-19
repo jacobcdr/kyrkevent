@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { calcServiceFeeAmount } from "./serviceFee";
+import { buildServiceFeeTierLines, calcServiceFeeAmount } from "./serviceFee";
 
 const SCENE_TONES = {
   sky: ["#f0f9ff", "#dbeafe"],
@@ -702,6 +702,13 @@ export function HelpQuickGuide({
   payoutFee = null,
   ticketPriceCap = null
 }) {
+  const displayedServiceFeeLines =
+    Array.isArray(serviceFeeTiers) && serviceFeeTiers.length > 0
+      ? buildServiceFeeTierLines(
+          serviceFeeTiers,
+          ticketPriceCap?.loaded ? ticketPriceCap.maxAmount : null
+        )
+      : serviceFeeLines;
   const rows = [];
   for (let i = 0; i < QUICK_GUIDE_STEPS.length; i += 2) {
     rows.push(QUICK_GUIDE_STEPS.slice(i, i + 2));
@@ -871,9 +878,9 @@ export function HelpQuickGuide({
               <strong>Serviceavgift</strong> – vid onlinebetalning tas en serviceavgift ut per beställning (efter
               eventuell rabatt). Avgiften betalas av deltagaren och ingår inte i din utbetalning. Nivåerna baseras på
               biljettbeloppet:
-              {serviceFeeLines.length > 0 ? (
+              {displayedServiceFeeLines.length > 0 ? (
                 <ul>
-                  {serviceFeeLines.map((line) => (
+                  {displayedServiceFeeLines.map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
