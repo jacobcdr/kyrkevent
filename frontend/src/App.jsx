@@ -17,6 +17,9 @@ import {
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./App.css";
+
+const IMAGE_UPLOAD_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif,.bmp";
 import { EventGallery } from "./EventGallery";
 import { EventAnalytics, EventOverviewStats } from "./EventAnalytics";
 import { EventAnalyticsMap } from "./EventAnalyticsMap";
@@ -25,6 +28,12 @@ import { getOrCreateVisitorId } from "./visitorId";
 import { HOME, SITE_ORIGIN, findSitePage, setCanonical, setMetaDescription, setMetaRobots } from "../siteSeo.js";
 import { AboutKyrkeventPage, LandingDetails, LandingHero, LandingPricing, SiteFooter } from "./SitePages.jsx";
 import { HelpQuickGuide } from "./HelpQuickGuide";
+import {
+  normalizeEditorLink,
+  normalizeHttpUrl,
+  sanitizeEventHtml,
+  sanitizeProgramHtml
+} from "./sanitizeEventHtml";
 import {
   buildServiceFeeTierLines,
   calcServiceFeeAmount,
@@ -543,7 +552,7 @@ function compareAdminEventLinks(a, b, key, dir) {
 const FAQ_COLLAPSE_LINES = 20;
 
 function FaqCollapsible({ html, enabled }) {
-  const content = String(html || "").trim();
+  const content = sanitizeEventHtml(html);
   const wrapRef = useRef(null);
   const contentRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
@@ -703,7 +712,7 @@ function SpeakerBio({ bio }) {
 
 function stripHtmlText(html) {
   const div = document.createElement("div");
-  div.innerHTML = String(html || "");
+  div.innerHTML = sanitizeEventHtml(html);
   return div.textContent || div.innerText || "";
 }
 
@@ -735,11 +744,11 @@ function insertPlainClipboardText(event, { singleLine = false } = {}) {
 }
 
 function normalizeProgramHtml(html) {
-  const trimmed = String(html || "").trim();
-  if (!stripHtmlText(trimmed).trim()) {
+  const sanitized = sanitizeProgramHtml(html);
+  if (!stripHtmlText(sanitized).trim()) {
     return "";
   }
-  return trimmed;
+  return sanitized;
 }
 
 const PROGRAM_DIVIDER_MARKER = "__evento_divider__";
@@ -777,9 +786,7 @@ const SOCIAL_GLYPH_PATHS = {
 };
 
 function normalizeSocialHref(url) {
-  const trimmed = String(url || "").trim();
-  if (!trimmed) return "";
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return normalizeHttpUrl(url);
 }
 
 function SocialGlyph({ platform }) {
@@ -793,7 +800,7 @@ function SocialGlyph({ platform }) {
 }
 
 function SocialLinks({ items, iconStyle, iconShape, caption, onPlatformClick }) {
-  const links = (items || []).filter((item) => item && item.url && item.url.trim());
+  const links = (items || []).filter((item) => item && normalizeSocialHref(item.url));
   if (links.length === 0) {
     return null;
   }
@@ -820,7 +827,7 @@ function SocialLinks({ items, iconStyle, iconShape, caption, onPlatformClick }) 
               className={`social-link social-link--${item.platform}`}
               href={normalizeSocialHref(item.url)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               style={inlineStyle}
               aria-label={item.label}
               onClick={() => {
@@ -866,16 +873,7 @@ const parseFormButtonWidth = (value) => {
 };
 
 function contactWebsiteHref(value) {
-  const trimmed = String(value || "").trim();
-  if (!trimmed) return "";
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const url = new URL(withScheme);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    return url.href;
-  } catch {
-    return "";
-  }
+  return normalizeHttpUrl(value);
 }
 
 const CONTACT_FIELDS = [
@@ -907,7 +905,7 @@ function contactFromSections(sections) {
     city: sections?.contactCity ?? "",
     phone: sections?.contactPhone ?? "",
     email: sections?.contactEmail ?? "",
-    website: sections?.contactWebsite ?? "",
+    website: normalizeHttpUrl(sections?.contactWebsite ?? ""),
     note: sections?.contactNote ?? ""
   };
 }
@@ -5919,14 +5917,14 @@ const AdminPage = () => {
     // Synka bara texteditorn när man går in på Text-fliken,
     // inte vid varje tecken, annars hoppar markören.
     if (adminSection === "frontpage" && frontpageTab === "text" && heroEditorRef.current) {
-      heroEditorRef.current.innerHTML = heroForm.bodyHtml || "";
+      heroEditorRef.current.innerHTML = sanitizeEventHtml(heroForm.bodyHtml || "");
     }
   }, [adminSection, frontpageTab]);
   useEffect(() => {
     // Synka FAQ-editorn när man går in på FAQ-fliken eller byter event.
     // Uppdatera inte löpande vid varje tangenttryckning för att undvika att markören hoppar.
     if (adminSection === "frontpage" && frontpageTab === "faq" && faqEditorRef.current) {
-      faqEditorRef.current.innerHTML = adminFaqText || "";
+      faqEditorRef.current.innerHTML = sanitizeEventHtml(adminFaqText || "");
     }
   }, [adminSection, frontpageTab, selectedEventId]);
   useEffect(() => {
@@ -5934,7 +5932,7 @@ const AdminPage = () => {
     if (adminSection !== "frontpage" || frontpageTab !== "program" || !el) {
       return;
     }
-    const nextHtml = programForm.time || "";
+    const nextHtml = sanitizeProgramHtml(programForm.time || "");
     // Skriv bara över när fältet inte är fokuserat, annars hoppar markören
     // medan man skriver. Detta synkar vid redigering, byte av event och
     // rensar fältet efter att en programpunkt sparats.
@@ -5947,7 +5945,7 @@ const AdminPage = () => {
     if (adminSection !== "frontpage" || frontpageTab !== "program" || !el) {
       return;
     }
-    const nextHtml = programForm.description || "";
+    const nextHtml = sanitizeProgramHtml(programForm.description || "");
     if (document.activeElement !== el && el.innerHTML !== nextHtml) {
       el.innerHTML = nextHtml;
     }
@@ -6357,7 +6355,13 @@ const AdminPage = () => {
       throw new Error("Program fetch failed");
     }
     const data = await response.json();
-    setProgramItems(data.items || []);
+    setProgramItems(
+      (data.items || []).map((item) => ({
+        ...item,
+        time_text: sanitizeProgramHtml(item.time_text),
+        description: sanitizeProgramHtml(item.description)
+      }))
+    );
   };
 
   const loadPlace = async (eventId) => {
@@ -6383,14 +6387,14 @@ const AdminPage = () => {
     const data = await response.json();
     setHeroForm({
       title: data.title || "",
-      bodyHtml: data.bodyHtml || ""
+      bodyHtml: sanitizeEventHtml(data.bodyHtml || "")
     });
     setHeroImageUrl(data.imageUrl || "");
     setHeroVideoUrl(data.videoUrl || "");
     setHeroBackgroundKind(parseHeroBackgroundKind(data.backgroundKind));
     setHeroOverlay(heroOverlayFromData(data));
     if (heroEditorRef.current) {
-      heroEditorRef.current.innerHTML = data.bodyHtml || "";
+      heroEditorRef.current.innerHTML = sanitizeEventHtml(data.bodyHtml || "");
     }
   };
 
@@ -6409,7 +6413,12 @@ const AdminPage = () => {
       throw new Error("Partners fetch failed");
     }
     const data = await response.json();
-    setPartners(data.partners || []);
+    setPartners(
+      (data.partners || []).map((partner) => ({
+        ...partner,
+        url: normalizeHttpUrl(partner.url)
+      }))
+    );
   };
 
   const loadGallery = async (eventId) => {
@@ -6682,9 +6691,9 @@ const AdminPage = () => {
     });
     setAdminContact(contactFromSections(data.sections));
     setAdminSocial({
-      instagramUrl: data.sections?.socialInstagramUrl ?? "",
-      facebookUrl: data.sections?.socialFacebookUrl ?? "",
-      linkedinUrl: data.sections?.socialLinkedinUrl ?? "",
+      instagramUrl: normalizeHttpUrl(data.sections?.socialInstagramUrl ?? ""),
+      facebookUrl: normalizeHttpUrl(data.sections?.socialFacebookUrl ?? ""),
+      linkedinUrl: normalizeHttpUrl(data.sections?.socialLinkedinUrl ?? ""),
       showInstagram: data.sections?.socialShowInstagram !== false,
       showFacebook: data.sections?.socialShowFacebook !== false,
       showLinkedin: data.sections?.socialShowLinkedin !== false,
@@ -6696,7 +6705,7 @@ const AdminPage = () => {
         : "rounded",
       caption: data.sections?.socialCaption ?? ""
     });
-    setAdminFaqText(data.sections?.faqText || "");
+    setAdminFaqText(sanitizeEventHtml(data.sections?.faqText || ""));
     setAdminFaqCollapse(data.sections?.faqCollapse === true);
     setAdminSpeakersLayout(data.sections?.speakersLayout === "list" ? "list" : "grid");
     const mode = data.sections?.galleryMode;
@@ -9590,7 +9599,10 @@ const AdminPage = () => {
   };
 
   const handleProgramEdit = (item) => {
-    setProgramForm({ time: item.time_text, description: item.description });
+    setProgramForm({
+      time: sanitizeProgramHtml(item.time_text),
+      description: sanitizeProgramHtml(item.description)
+    });
     setEditingId(item.id);
   };
 
@@ -9839,7 +9851,7 @@ const AdminPage = () => {
       setError("Välj ett event först.");
       return;
     }
-    if (!heroForm.title || !heroForm.bodyHtml) {
+    if (!heroForm.title || !sanitizeEventHtml(heroForm.bodyHtml)) {
       setError("Fyll i rubrik och text.");
       return;
     }
@@ -9854,7 +9866,7 @@ const AdminPage = () => {
         body: JSON.stringify({
           eventId: Number(selectedEventId),
           title: heroForm.title.trim(),
-          bodyHtml: heroForm.bodyHtml
+          bodyHtml: sanitizeEventHtml(heroForm.bodyHtml)
         })
       });
       if (!response.ok) {
@@ -10115,17 +10127,17 @@ const AdminPage = () => {
     contactCity: adminContact.city,
     contactPhone: adminContact.phone,
     contactEmail: adminContact.email,
-    contactWebsite: adminContact.website,
+    contactWebsite: normalizeHttpUrl(adminContact.website),
     contactNote: adminContact.note,
-    faqText: adminFaqText,
+    faqText: sanitizeEventHtml(adminFaqText),
     faqCollapse: adminFaqCollapse,
     speakersLayout: adminSpeakersLayout,
     galleryMode: adminGalleryMode,
     formButtonWidth: adminFormButtonWidth,
     translateDefaultLanguage: adminTranslateDefaultLanguage,
-    socialInstagramUrl: adminSocial.instagramUrl,
-    socialFacebookUrl: adminSocial.facebookUrl,
-    socialLinkedinUrl: adminSocial.linkedinUrl,
+    socialInstagramUrl: normalizeHttpUrl(adminSocial.instagramUrl),
+    socialFacebookUrl: normalizeHttpUrl(adminSocial.facebookUrl),
+    socialLinkedinUrl: normalizeHttpUrl(adminSocial.linkedinUrl),
     socialShowInstagram: adminSocial.showInstagram,
     socialShowFacebook: adminSocial.showFacebook,
     socialShowLinkedin: adminSocial.showLinkedin,
@@ -10218,9 +10230,9 @@ const AdminPage = () => {
   const persistSocial = (nextSocial) => {
     putSectionsPayload(
       buildSectionsPayload({
-        socialInstagramUrl: nextSocial.instagramUrl,
-        socialFacebookUrl: nextSocial.facebookUrl,
-        socialLinkedinUrl: nextSocial.linkedinUrl,
+        socialInstagramUrl: normalizeHttpUrl(nextSocial.instagramUrl),
+        socialFacebookUrl: normalizeHttpUrl(nextSocial.facebookUrl),
+        socialLinkedinUrl: normalizeHttpUrl(nextSocial.linkedinUrl),
         socialShowInstagram: nextSocial.showInstagram,
         socialShowFacebook: nextSocial.showFacebook,
         socialShowLinkedin: nextSocial.showLinkedin,
@@ -10253,10 +10265,27 @@ const AdminPage = () => {
   };
 
   const saveAdminSocialUrls = () => {
+    const fields = [
+      ["instagramUrl", "Instagram"],
+      ["facebookUrl", "Facebook"],
+      ["linkedinUrl", "LinkedIn"]
+    ];
+    for (const [field, label] of fields) {
+      const raw = String(adminSocial[field] || "").trim();
+      if (raw && !normalizeHttpUrl(raw)) {
+        setError(`Ange en giltig https-länk för ${label}.`);
+        return;
+      }
+    }
     persistSocial(adminSocial);
   };
 
   const saveAdminContact = (nextContact = adminContact) => {
+    const rawWebsite = String(nextContact.website || "").trim();
+    if (rawWebsite && !normalizeHttpUrl(rawWebsite)) {
+      setError("Ange en giltig https-länk för webbplatsen.");
+      return;
+    }
     putSectionsPayload(
       buildSectionsPayload({
         contactOrganization: nextContact.organization,
@@ -10265,7 +10294,7 @@ const AdminPage = () => {
         contactCity: nextContact.city,
         contactPhone: nextContact.phone,
         contactEmail: nextContact.email,
-        contactWebsite: nextContact.website,
+        contactWebsite: normalizeHttpUrl(nextContact.website),
         contactNote: nextContact.note
       }),
       "Kunde inte spara kontaktuppgifterna."
@@ -10770,8 +10799,9 @@ const AdminPage = () => {
         },
         body: formData
       });
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error("Speaker save failed");
+        throw new Error(data.error || "Speaker save failed");
       }
       setSpeakerForm({ name: "", bio: "", image: null });
       setSpeakerEditingId(null);
@@ -10784,7 +10814,7 @@ const AdminPage = () => {
       .then(() => {
         localStorage.setItem(buildStorageKey("speakersUpdatedAt", selectedEventId), String(Date.now()));
       })
-      .catch(() => setError("Kunde inte spara talare."));
+      .catch((error) => setError(error?.message || "Kunde inte spara talare."));
   };
 
   const handleSpeakerEdit = (speaker) => {
@@ -10891,6 +10921,12 @@ const AdminPage = () => {
       setError("Välj en logga.");
       return;
     }
+    const rawPartnerUrl = partnerForm.url.trim();
+    const safePartnerUrl = normalizeHttpUrl(rawPartnerUrl);
+    if (rawPartnerUrl && !safePartnerUrl) {
+      setError("Ange en giltig länk som börjar med https://");
+      return;
+    }
     setError("");
     const savePartner = async () => {
       const formData = new FormData();
@@ -10898,7 +10934,7 @@ const AdminPage = () => {
       if (partnerForm.image) {
         formData.append("image", partnerForm.image);
       }
-      formData.append("url", partnerForm.url.trim());
+      formData.append("url", safePartnerUrl);
       const endpoint = partnerEditingId
         ? `${API_BASE}/admin/partners/${partnerEditingId}`
         : `${API_BASE}/admin/partners`;
@@ -10909,8 +10945,9 @@ const AdminPage = () => {
         },
         body: formData
       });
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error("Partner save failed");
+        throw new Error(data.error || "Partner save failed");
       }
       setPartnerForm({ url: "", image: null });
       setPartnerEditingId(null);
@@ -10920,7 +10957,7 @@ const AdminPage = () => {
       await loadPartners(selectedEventId);
       localStorage.setItem(buildStorageKey("partnersUpdatedAt", selectedEventId), String(Date.now()));
     };
-    savePartner().catch(() => setError("Kunde inte spara partner."));
+    savePartner().catch((error) => setError(error?.message || "Kunde inte spara partner."));
   };
 
   const handlePartnerEdit = (partner) => {
@@ -11039,7 +11076,7 @@ const AdminPage = () => {
       await loadGallery(selectedEventId);
       localStorage.setItem(buildStorageKey("galleryUpdatedAt", selectedEventId), String(Date.now()));
     };
-    upload().catch(() => setError("Kunde inte ladda upp bilden."));
+    upload().catch((error) => setError(error?.message || "Kunde inte ladda upp bilden."));
   };
 
   const handleGalleryMove = (index, direction) => {
@@ -19096,11 +19133,11 @@ const AdminPage = () => {
                             <>
                               <span
                                 className="program-time"
-                                dangerouslySetInnerHTML={{ __html: item.time_text }}
+                                dangerouslySetInnerHTML={{ __html: sanitizeProgramHtml(item.time_text) }}
                               />
                               <span
                                 className="program-title"
-                                dangerouslySetInnerHTML={{ __html: item.description }}
+                                dangerouslySetInnerHTML={{ __html: sanitizeProgramHtml(item.description) }}
                               />
                             </>
                           )}
@@ -19183,8 +19220,13 @@ const AdminPage = () => {
                       className="icon-button"
                       onClick={() => {
                         const url = window.prompt("Länk (https://...)");
-                        if (url) {
-                          applyHeroCommand("createLink", url);
+                        const safeUrl = normalizeEditorLink(url);
+                        if (url && !safeUrl) {
+                          window.alert("Ange en giltig länk som börjar med https://");
+                          return;
+                        }
+                        if (safeUrl) {
+                          applyHeroCommand("createLink", safeUrl);
                         }
                       }}
                     >
@@ -19511,8 +19553,13 @@ const AdminPage = () => {
                         className="icon-button"
                         onClick={() => {
                           const url = window.prompt("Länk (https://...)");
-                          if (url) {
-                            applyFaqCommand("createLink", url);
+                          const safeUrl = normalizeEditorLink(url);
+                          if (url && !safeUrl) {
+                            window.alert("Ange en giltig länk som börjar med https://");
+                            return;
+                          }
+                          if (safeUrl) {
+                            applyFaqCommand("createLink", safeUrl);
                           }
                         }}
                       >
@@ -19632,7 +19679,7 @@ const AdminPage = () => {
                         className="file-upload-input"
                         name="image"
                         type="file"
-                        accept="image/*"
+                        accept={IMAGE_UPLOAD_ACCEPT}
                         aria-label="Välj bild för talare"
                         onChange={handleSpeakerChange}
                         required={!speakerEditingId}
@@ -19779,7 +19826,7 @@ const AdminPage = () => {
                         className="file-upload-input"
                         name="image"
                         type="file"
-                        accept="image/*"
+                        accept={IMAGE_UPLOAD_ACCEPT}
                         aria-label="Välj partnerlogga"
                         onChange={handlePartnerChange}
                         required={!partnerEditingId}
@@ -19843,8 +19890,8 @@ const AdminPage = () => {
                               ↓
                             </button>
                           </span>
-                          {partner.url ? (
-                            <a href={partner.url} target="_blank" rel="noreferrer">
+                          {normalizeHttpUrl(partner.url) ? (
+                            <a href={normalizeHttpUrl(partner.url)} target="_blank" rel="noopener noreferrer">
                               <img
                                 className="partner-logo"
                                 src={resolveAssetUrl(partner.image_url)}
@@ -19957,7 +20004,7 @@ const AdminPage = () => {
                       ref={galleryImageInputRef}
                       className="file-upload-input"
                       type="file"
-                      accept="image/*"
+                      accept={IMAGE_UPLOAD_ACCEPT}
                       aria-label="Välj bild till galleriet"
                       disabled={galleryImages.length >= MAX_GALLERY_IMAGES_PER_EVENT}
                       onChange={handleGalleryUpload}
@@ -20465,7 +20512,7 @@ const AdminPage = () => {
                         className="file-upload-input"
                         name="heroImage"
                         type="file"
-                        accept="image/*"
+                        accept={IMAGE_UPLOAD_ACCEPT}
                         aria-label="Välj eventbild"
                         disabled={heroMediaUploading}
                         onChange={handleHeroImageChange}
@@ -22970,7 +23017,13 @@ function App() {
       throw new Error("Program fetch failed");
     }
     const data = await response.json();
-    setProgramItems(data.items || []);
+    setProgramItems(
+      (data.items || []).map((item) => ({
+        ...item,
+        time_text: sanitizeProgramHtml(item.time_text),
+        description: sanitizeProgramHtml(item.description)
+      }))
+    );
   };
 
   const loadPlace = async (eventId) => {
@@ -22999,7 +23052,7 @@ function App() {
     const data = await response.json();
     setHero({
       title: data.title || "",
-      bodyHtml: data.bodyHtml || "",
+      bodyHtml: sanitizeEventHtml(data.bodyHtml || ""),
       imageUrl: data.imageUrl || "",
       videoUrl: data.videoUrl || "",
       backgroundKind: parseHeroBackgroundKind(data.backgroundKind),
@@ -23045,9 +23098,9 @@ function App() {
       translateDefaultLanguage: normalizeTranslateDefaultLanguage(data.sections?.translateDefaultLanguage)
     });
     setSocial({
-      instagramUrl: data.sections?.socialInstagramUrl ?? "",
-      facebookUrl: data.sections?.socialFacebookUrl ?? "",
-      linkedinUrl: data.sections?.socialLinkedinUrl ?? "",
+      instagramUrl: normalizeHttpUrl(data.sections?.socialInstagramUrl ?? ""),
+      facebookUrl: normalizeHttpUrl(data.sections?.socialFacebookUrl ?? ""),
+      linkedinUrl: normalizeHttpUrl(data.sections?.socialLinkedinUrl ?? ""),
       showInstagram: data.sections?.socialShowInstagram !== false,
       showFacebook: data.sections?.socialShowFacebook !== false,
       showLinkedin: data.sections?.socialShowLinkedin !== false,
@@ -23075,7 +23128,7 @@ function App() {
     setGalleryMode(mode === "slideshow" || mode === "marquee" ? mode : "grid");
     setFormButtonWidth(parseFormButtonWidth(data.sections?.formButtonWidth));
     setSpeakersLayout(data.sections?.speakersLayout === "list" ? "list" : "grid");
-    setFaqText(data.sections?.faqText || "");
+    setFaqText(sanitizeEventHtml(data.sections?.faqText || ""));
     setFaqCollapse(data.sections?.faqCollapse === true);
     setFormFieldOrder(Array.isArray(data.sections?.formFieldOrder) ? data.sections.formFieldOrder : []);
   };
@@ -23095,7 +23148,12 @@ function App() {
       throw new Error("Partners fetch failed");
     }
     const data = await response.json();
-    setPartners(data.partners || []);
+    setPartners(
+      (data.partners || []).map((partner) => ({
+        ...partner,
+        url: normalizeHttpUrl(partner.url)
+      }))
+    );
   };
 
   const loadGallery = async (eventId) => {
@@ -23686,7 +23744,7 @@ function App() {
               {hero.bodyHtml ? (
                 <div
                   className="hero-body"
-                  dangerouslySetInnerHTML={{ __html: hero.bodyHtml }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeEventHtml(hero.bodyHtml) }}
                 />
               ) : null}
             </div>
@@ -23707,11 +23765,11 @@ function App() {
                       <div className="program-item" key={item.id}>
                         <span
                           className="program-time"
-                          dangerouslySetInnerHTML={{ __html: item.time_text }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeProgramHtml(item.time_text) }}
                         />
                         <span
                           className="program-title"
-                          dangerouslySetInnerHTML={{ __html: item.description }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeProgramHtml(item.description) }}
                         />
                       </div>
                     )
@@ -23769,11 +23827,11 @@ function App() {
                 <div className="partner-grid">
                   {partners.map((partner) => (
                     <div className="partner-card" key={partner.id}>
-                      {partner.url ? (
+                      {normalizeHttpUrl(partner.url) ? (
                         <a
-                          href={partner.url}
+                          href={normalizeHttpUrl(partner.url)}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           onClick={() => trackPartnerClick(partner.id)}
                         >
                           <img

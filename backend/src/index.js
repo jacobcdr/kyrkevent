@@ -25,6 +25,20 @@ import QRCode from "qrcode";
 import { captchaMatches, createDemoCaptchaCode, createDemoCaptchaPng } from "./demoCaptcha.js";
 import { startHealthMonitor, sendDbMonitorAlert } from "./healthMonitor.js";
 import { assertHeroImageAspectRatio, optimizeImageFile } from "./imageOptimize.js";
+import {
+  assertSafeVideoFile,
+  INVALID_IMAGE_ERROR,
+  isInvalidUploadError,
+  isSafeUploadRequestPath,
+  setSafeUploadHeaders
+} from "./uploadSafety.js";
+import { paymentStatusRedirectUrl } from "./paymentRedirect.js";
+import {
+  mollieWebhookUrl,
+  parseMollieWebhookPaymentId,
+  paymentAmountMatches,
+  resolveBackendPublicUrl
+} from "./paymentFulfillment.js";
 import { startUploadsBackup } from "./uploadsBackup.js";
 import { getUploadDirectoryStats, getVolumeStats } from "./uploadStats.js";
 import {
@@ -56,6 +70,13 @@ import {
   SIE_ACCOUNTS,
   stockholmYmd
 } from "./sieExport.js";
+import {
+  normalizeHttpUrl,
+  sanitizeEventHtml,
+  sanitizePartner,
+  sanitizeProgramHtml,
+  sanitizeProgramItem
+} from "./sanitizeEventHtml.js";
 
 const MAX_GALLERY_IMAGES_PER_EVENT = 10;
 const DEFAULT_UPLOAD_DISK_LIMIT_BYTES = 1024 * 1024 * 1024;
@@ -72,6 +93,12 @@ const JWT_SECRET = process.env.JWT_SECRET || "";
 const MOLLIE_API_KEY = process.env.MOLLIE_API_KEY || "";
 const MOLLIE_AMOUNT = process.env.MOLLIE_AMOUNT || "";
 const MOLLIE_CURRENCY = process.env.MOLLIE_CURRENCY || "SEK";
+const BACKEND_PUBLIC_URL = resolveBackendPublicUrl({
+  backendPublicUrl: process.env.BACKEND_PUBLIC_URL || "",
+  backendHealthUrl: process.env.BACKEND_HEALTH_URL || ""
+});
+const MOLLIE_WEBHOOK_URL = mollieWebhookUrl(BACKEND_PUBLIC_URL);
+const PAYMENT_RECONCILE_INTERVAL_MS = 20 * 1000;
 const BAS_PRICE_DEFAULT = 95;
 const BAS_PRICE_PER_EVENT = Math.max(1, Number(process.env.BAS_PRICE_PER_EVENT || String(BAS_PRICE_DEFAULT)) || BAS_PRICE_DEFAULT);
 const PREMIUM_PRICE_DEFAULT = 1995;
@@ -466,6 +493,34 @@ const primaryFrontendUrl =
     .split(",")[0]
     .trim();
 
+function getPaymentStatusRedirectUrl(req, res) {
+  const redirectUrl = paymentStatusRedirectUrl({
+    requestOrigin: req.get("origin") || "",
+    allowedOrigins,
+    primaryFrontendUrl
+  });
+  if (!redirectUrl) {
+    res.status(500).json({ ok: false, error: "FRONTEND_URL is not set" });
+    return "";
+  }
+  return redirectUrl;
+}
+
+function molliePaymentCreatePayload({ amountValue, description, redirectUrl }) {
+  const payload = {
+    amount: {
+      currency: MOLLIE_CURRENCY,
+      value: amountValue
+    },
+    description,
+    redirectUrl
+  };
+  if (MOLLIE_WEBHOOK_URL) {
+    payload.webhookUrl = MOLLIE_WEBHOOK_URL;
+  }
+  return payload;
+}
+
 const corsOptions = {
   origin: (origin, callback) => {
     // Om ingen FRONTEND_URL är satt, tillåt allt (t.ex. lokalt)
@@ -487,7 +542,22 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 app.use(express.json());
-app.use("/uploads", express.static(UPLOAD_DIR));
+app.use(express.urlencoded({ extended: false }));
+app.use("/uploads", (req, res, next) => {
+  if (!isSafeUploadRequestPath(req.path)) {
+    res.status(404).json({ ok: false, error: "Not found" });
+    return;
+  }
+  next();
+});
+app.use(
+  "/uploads",
+  express.static(UPLOAD_DIR, {
+    index: false,
+    fallthrough: false,
+    setHeaders: setSafeUploadHeaders
+  })
+);
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -601,6 +671,12 @@ const partnerClickLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false
 });
+const paymentWebhookLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false
+});
 const emailFooterClickLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 40,
@@ -634,18 +710,21 @@ const ALLOWED_IMAGE_EXTENSIONS = new Set([
   ".bmp"
 ]);
 
+const BLOCKED_IMAGE_EXTENSIONS = new Set([".svg", ".svgz", ".html", ".htm", ".xml", ".js", ".mjs", ".xhtml"]);
+const BLOCKED_IMAGE_MIMES = new Set(["image/svg+xml", "image/svg"]);
+
 const imageFileFilter = (_req, file, cb) => {
   const mime = String(file.mimetype || "").toLowerCase();
-  if (mime.startsWith("image/")) {
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  if (BLOCKED_IMAGE_MIMES.has(mime) || BLOCKED_IMAGE_EXTENSIONS.has(ext)) {
+    cb(new Error(INVALID_IMAGE_ERROR));
+    return;
+  }
+  if (mime.startsWith("image/") || ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
     cb(null, true);
     return;
   }
   // Browsers/OS (t.ex. iPhone HEIC) skickar ibland application/octet-stream eller tom mimetype
-  const ext = path.extname(file.originalname || "").toLowerCase();
-  if (ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
-    cb(null, true);
-    return;
-  }
   cb(new Error("Only image uploads are allowed"));
 };
 
@@ -671,6 +750,30 @@ function unlinkUploadFile(imageUrl) {
   fs.unlink(filePath, () => {});
 }
 
+function discardUploadedFile(multerFile) {
+  if (!multerFile) return;
+  const paths = new Set();
+  if (multerFile.path) paths.add(multerFile.path);
+  if (multerFile.filename) {
+    const base = path.join(UPLOAD_DIR, path.basename(multerFile.filename)).replace(/\.[^.]+$/i, "");
+    paths.add(`${base}.upload`);
+    paths.add(`${base}.jpg`);
+    paths.add(`${base}.png`);
+    paths.add(`${base}.jpeg`);
+  }
+  for (const filePath of paths) {
+    fs.unlink(filePath, () => {});
+  }
+}
+
+function sendUploadFailure(res, error, fallbackMessage) {
+  if (isInvalidUploadError(error)) {
+    res.status(400).json({ ok: false, error: error.message || INVALID_IMAGE_ERROR });
+    return;
+  }
+  res.status(500).json({ ok: false, error: fallbackMessage });
+}
+
 async function finalizeUploadedImage(multerFile, preset) {
   if (!multerFile?.filename) return null;
   const absolutePath = multerFile.path || path.join(UPLOAD_DIR, multerFile.filename);
@@ -678,25 +781,43 @@ async function finalizeUploadedImage(multerFile, preset) {
     return await optimizeImageFile(absolutePath, preset);
   } catch (err) {
     console.error("[image-optimize]", preset, err.message || err);
-    return multerFile.filename;
+    discardUploadedFile(multerFile);
+    throw err;
+  }
+}
+
+async function finalizeUploadedVideo(multerFile) {
+  if (!multerFile?.filename) return null;
+  const absolutePath = multerFile.path || path.join(UPLOAD_DIR, multerFile.filename);
+  const originalExt = path.extname(multerFile.originalname || multerFile.filename || "").toLowerCase();
+  try {
+    const safeExt = await assertSafeVideoFile(absolutePath, originalExt);
+    if (path.extname(multerFile.filename).toLowerCase() === safeExt) {
+      return multerFile.filename;
+    }
+    const nextFilename = `${path.basename(multerFile.filename, path.extname(multerFile.filename))}${safeExt}`;
+    const nextPath = path.join(UPLOAD_DIR, nextFilename);
+    await fs.promises.rename(absolutePath, nextPath);
+    multerFile.filename = nextFilename;
+    multerFile.path = nextPath;
+    return nextFilename;
+  } catch (err) {
+    discardUploadedFile(multerFile);
+    throw err;
   }
 }
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "").toLowerCase();
-    const safeExt = ext && ext.length <= 10 ? ext : ".jpg";
-    cb(null, `speaker-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
+  filename: (_req, _file, cb) => {
+    cb(null, `speaker-${Date.now()}-${Math.round(Math.random() * 1e9)}.upload`);
   }
 });
 
 const galleryStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "").toLowerCase();
-    const safeExt = ext && ext.length <= 10 ? ext : ".jpg";
-    cb(null, `gallery-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
+  filename: (_req, _file, cb) => {
+    cb(null, `gallery-${Date.now()}-${Math.round(Math.random() * 1e9)}.upload`);
   }
 });
 
@@ -746,10 +867,8 @@ const videoFileFilter = (_req, file, cb) => {
 
 const heroVideoStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "").toLowerCase();
-    const safeExt = ALLOWED_VIDEO_EXTENSIONS.has(ext) ? ext : ".mp4";
-    cb(null, `hero-video-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
+  filename: (_req, _file, cb) => {
+    cb(null, `hero-video-${Date.now()}-${Math.round(Math.random() * 1e9)}.upload`);
   }
 });
 
@@ -1748,9 +1867,18 @@ function parseSocialIconShape(value) {
 }
 
 function normalizeSocialUrl(value) {
-  const trimmed = typeof value === "string" ? value.trim() : "";
-  if (!trimmed) return "";
-  return trimmed.slice(0, 500);
+  return normalizeHttpUrl(value).slice(0, 500);
+}
+
+function readHttpUrlOrReject(value, res) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const safe = normalizeHttpUrl(raw);
+  if (!safe) {
+    res.status(400).json({ ok: false, error: "Ange en giltig länk som börjar med https://" });
+    return null;
+  }
+  return safe.slice(0, 500);
 }
 
 function parseSpeakersLayout(value) {
@@ -1817,7 +1945,7 @@ function formatSectionsResponse(row, customIds = []) {
     sectionLabelPartners: row.section_label_partners ?? "",
     sectionLabelFaq: row.section_label_faq ?? "",
     sectionLabelGallery: row.section_label_gallery ?? "",
-    faqText: row.faq_text ?? "",
+    faqText: sanitizeEventHtml(row.faq_text ?? ""),
     faqCollapse: row.faq_collapse === true,
     speakersLayout: parseSpeakersLayout(row.speakers_layout),
     translateDefaultLanguage: parseTranslateDefaultLanguage(row.translate_default_language),
@@ -1827,9 +1955,9 @@ function formatSectionsResponse(row, customIds = []) {
     formButtonWidth: parseFormButtonWidth(row.form_button_width),
     showSocial: row.show_social === true,
     sectionLabelSocial: row.section_label_social ?? "",
-    socialInstagramUrl: row.social_instagram_url ?? "",
-    socialFacebookUrl: row.social_facebook_url ?? "",
-    socialLinkedinUrl: row.social_linkedin_url ?? "",
+    socialInstagramUrl: normalizeHttpUrl(row.social_instagram_url ?? ""),
+    socialFacebookUrl: normalizeHttpUrl(row.social_facebook_url ?? ""),
+    socialLinkedinUrl: normalizeHttpUrl(row.social_linkedin_url ?? ""),
     socialShowInstagram: row.social_show_instagram !== false,
     socialShowFacebook: row.social_show_facebook !== false,
     socialShowLinkedin: row.social_show_linkedin !== false,
@@ -1853,7 +1981,7 @@ function formatSectionsResponse(row, customIds = []) {
     contactCity: row.contact_city ?? "",
     contactPhone: row.contact_phone ?? "",
     contactEmail: row.contact_email ?? "",
-    contactWebsite: row.contact_website ?? "",
+    contactWebsite: normalizeHttpUrl(row.contact_website ?? ""),
     contactNote: row.contact_note ?? "",
     invertContact: row.invert_contact === true
   };
@@ -3746,7 +3874,7 @@ app.get("/program", async (req, res) => {
       "SELECT id, time_text, description, position, created_at FROM program_items WHERE event_id = $1 ORDER BY position NULLS LAST, time_text ASC, id ASC",
       [eventId]
     );
-    res.json({ ok: true, items: result.rows });
+    res.json({ ok: true, items: result.rows.map(sanitizeProgramItem) });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to load program" });
   }
@@ -3858,7 +3986,7 @@ app.get("/hero", async (req, res) => {
     res.json({
       ok: true,
       title: row.title,
-      bodyHtml: row.body_html,
+      bodyHtml: sanitizeEventHtml(row.body_html),
       imageUrl: row.image_url || "",
       videoUrl: row.video_url || "",
       backgroundKind: parseHeroBackgroundKind(row.background_kind),
@@ -3902,7 +4030,7 @@ app.get("/partners", async (req, res) => {
       "SELECT id, name, image_url, url, position, created_at FROM partners WHERE event_id = $1 ORDER BY position ASC NULLS LAST, id ASC",
       [eventId]
     );
-    res.json({ ok: true, partners: result.rows });
+    res.json({ ok: true, partners: result.rows.map(sanitizePartner) });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to load partners" });
   }
@@ -4593,19 +4721,17 @@ app.post("/payments/start", paymentLimiter, async (req, res) => {
       res.status(500).json({ ok: false, error: "MOLLIE_API_KEY is not set" });
       return;
     }
-    const origin = req.headers.origin || FRONTEND_URL;
-    if (!origin) {
-      res.status(500).json({ ok: false, error: "FRONTEND_URL is not set" });
+    const redirectUrl = getPaymentStatusRedirectUrl(req, res);
+    if (!redirectUrl) {
       return;
     }
-    const payment = await mollie.payments.create({
-      amount: {
-        currency: MOLLIE_CURRENCY,
-        value: chargeAmount.toFixed(2)
-      },
-      description: `${profileId} ${eventName} ${orderNumber}`,
-      redirectUrl: `${origin}/payment-status`
-    });
+    const payment = await mollie.payments.create(
+      molliePaymentCreatePayload({
+        amountValue: chargeAmount.toFixed(2),
+        description: `${profileId} ${eventName} ${orderNumber}`,
+        redirectUrl
+      })
+    );
 
     const checkoutUrl = payment.getCheckoutUrl
       ? payment.getCheckoutUrl()
@@ -4995,17 +5121,18 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
       res.status(500).json({ ok: false, error: "MOLLIE_API_KEY is not set" });
       return;
     }
-    const origin = req.headers.origin || FRONTEND_URL;
-    if (!origin) {
-      res.status(500).json({ ok: false, error: "FRONTEND_URL is not set" });
+    const redirectUrl = getPaymentStatusRedirectUrl(req, res);
+    if (!redirectUrl) {
       return;
     }
 
-    const payment = await mollie.payments.create({
-      amount: { currency: MOLLIE_CURRENCY, value: chargeAmount.toFixed(2) },
-      description,
-      redirectUrl: `${origin}/payment-status`
-    });
+    const payment = await mollie.payments.create(
+      molliePaymentCreatePayload({
+        amountValue: chargeAmount.toFixed(2),
+        description,
+        redirectUrl
+      })
+    );
 
     const checkoutUrl = payment.getCheckoutUrl
       ? payment.getCheckoutUrl()
@@ -5051,157 +5178,105 @@ app.post("/payments/start-cart", paymentLimiter, async (req, res) => {
   }
 });
 
-app.get("/payments/verify", async (req, res) => {
-  if (!mollie) {
-    res.status(500).json({ ok: false, error: "MOLLIE_API_KEY is not set" });
-    return;
-  }
-  const token = String(req.query.token || "").trim();
-  if (!token) {
-    res.status(400).json({ ok: false, error: "Missing token" });
-    return;
-  }
+const orderIsFulfilled = (order) =>
+  Boolean(order?.booking_id) || (Array.isArray(order?.booking_ids) && order.booking_ids.length > 0);
 
-  try {
-    const orderResult = await pool.query(
-      "SELECT payment_id, payload, status, booking_id, booking_ids FROM payment_orders WHERE verify_token = $1",
-      [token]
-    );
-    if (orderResult.rowCount === 0) {
-      res.status(404).json({ ok: false, error: "Payment not found" });
-      return;
-    }
-
-    const order = orderResult.rows[0];
-    const paymentId = order.payment_id;
-    const payment = await mollie.payments.get(paymentId);
-    const status = payment.status || "unknown";
-    const payload = order.payload || {};
-    const isCart = Array.isArray(payload.items) && payload.items.length > 0;
-    const firstItem = isCart ? payload.items[0] : payload;
-    const sellerInfo = await getSellerInfoForEvent(firstItem?.eventId);
-
-    let ticketTotal = isCart
-      ? payload.items.reduce((s, p) => s + (p.discountedAmount ?? p.priceAmount ?? 0), 0)
-      : (firstItem?.discountedAmount ?? firstItem?.priceAmount ?? null);
-    let serviceFee = typeof payload.serviceFee === "number" ? payload.serviceFee : 0;
-    let totalPaid =
-      typeof ticketTotal === "number"
-        ? ticketTotal + serviceFee
-        : null;
-
-    const nameFromPayloadItem = (p) => {
-      const full = String(p?.name || "").trim();
-      if (full) return full;
-      return [p?.firstName, p?.lastName].filter(Boolean).join(" ").trim();
-    };
-    let names = isCart
-      ? (payload.items || []).map(nameFromPayloadItem).filter((n) => !!n)
-      : [nameFromPayloadItem(firstItem)].filter((n) => !!n);
-
-    // Särskild hantering för köp av Bas-eventkrediter där payload.type === "bas"
-    if (payload.type === "bas" && payload.quantity) {
-      const qty = Math.floor(Number(payload.quantity)) || 1;
-      const basTotal = qty * BAS_PRICE_PER_EVENT;
-      ticketTotal = basTotal;
-      serviceFee = 0;
-      totalPaid = basTotal;
-    } else if (payload.type === "premium") {
-      ticketTotal = premiumAmountFromPayload(payload);
-      serviceFee = 0;
-      totalPaid = ticketTotal;
-    }
-
-    let eventNameForSummary = "";
-    let vatExempt = false;
-    let vatRatePercent = 25;
-    if (payload.type !== "bas" && payload.type !== "premium") {
-      const eventId = firstItem?.eventId || (isCart && payload.items?.[0]?.eventId);
-      if (eventId) {
-        const eventRow = await pool.query("SELECT name FROM events WHERE id = $1", [eventId]);
-        eventNameForSummary = eventRow.rows[0]?.name || "";
-        const vatCtx = await getEventVatContext(eventId);
-        vatExempt = vatCtx.vatExempt;
-        vatRatePercent = vatCtx.vatRatePercent;
+async function logPaymentSyncActivity({
+  payload,
+  paymentId,
+  status,
+  previousPaymentStatus,
+  fulfilledNow
+}) {
+  const activityEventId = eventIdFromPaymentPayload(payload);
+  if (!activityEventId) return;
+  const activityVisitorId = normalizeVisitorId(payload?.visitorId);
+  if (fulfilledNow) {
+    await logEventActivity(activityEventId, "payment_paid", {
+      visitorId: activityVisitorId,
+      orderNumber: payload?.orderNumber || null,
+      paymentId,
+      payload: {
+        ticket: payload?.priceName || "",
+        total: payload?.chargeAmount ?? payload?.amountSek ?? null,
+        email: payload?.email || payload?.items?.[0]?.email || ""
       }
-    }
-
-    const summary = {
-      name: firstItem?.name || "",
-      names,
-      email: firstItem?.email || "",
-      eventName: eventNameForSummary,
-      ticket:
-        payload.type === "premium"
-          ? "Premium-abonnemang (1 år)"
-          : payload.type === "bas"
-          ? `Bas-eventkrediter (${payload.quantity || 1} st)`
-          : isCart
-            ? `${payload.items.length} st`
-            : (firstItem?.priceName || ""),
-      amount: ticketTotal,
-      discountPercent: firstItem?.discountPercent ?? 0,
-      total: totalPaid,
-      serviceFee,
-      sellerName: sellerInfo.name,
-      sellerOrgNumber: sellerInfo.orgNumber,
-      sellerAddress: sellerInfo.address,
-      issuerName: RECEIPT_ISSUER,
-      issuerOrgNumber: RECEIPT_SELLER_ORG_NUMBER,
-      issuerAddress: RECEIPT_SELLER_ADDRESS,
-      orderNumber: payload.orderNumber || null,
-      vatExempt,
-      vatRatePercent
-    };
-    if (payload.type !== "bas" && payload.type !== "premium") {
-      const vatBreakdown = calcReceiptVatBreakdown({
-        ticketAmount: ticketTotal,
-        serviceFee,
-        vatExempt,
-        vatRatePercent
+    });
+    if (payload?.type !== "premium" && payload?.type !== "bas") {
+      await logEventActivity(activityEventId, "booking_created", {
+        visitorId: activityVisitorId,
+        orderNumber: payload?.orderNumber || null,
+        paymentId,
+        payload: {
+          attendeeCount: Array.isArray(payload?.items) ? payload.items.length : 1
+        }
       });
-      summary.ticketVat = vatBreakdown.ticketVat;
-      summary.serviceFeeVat = vatBreakdown.serviceFeeVat;
-      summary.netAmount = vatBreakdown.netAmount;
-      summary.vatAmount = vatBreakdown.vatAmount;
     }
-    if (payload.type === "bas") {
-      summary.orderType = "bas";
-      summary.quantity = payload.quantity;
-      summary.unitPrice = BAS_PRICE_PER_EVENT;
-      if (payload.profile_id) {
-        const profileRow = await pool.query(
-          "SELECT first_name, last_name, organization FROM admin_user_profiles WHERE profile_id = $1",
-          [payload.profile_id]
-        );
-        const p = profileRow.rows[0];
-        if (p) {
-          summary.organization = String(p.organization ?? "").trim();
-          summary.firstName = String(p.first_name ?? "").trim();
-          summary.lastName = String(p.last_name ?? "").trim();
-        }
+    return;
+  }
+  const currentStatus = String(status || "unknown").toLowerCase();
+  if (previousPaymentStatus !== currentStatus && currentStatus !== "paid") {
+    const paymentActivityType =
+      currentStatus === "canceled" || currentStatus === "cancelled"
+        ? "payment_canceled"
+        : currentStatus === "expired"
+          ? "payment_expired"
+          : currentStatus === "failed"
+            ? "payment_failed"
+            : currentStatus === "open"
+              ? "payment_open"
+              : "payment_status";
+    await logEventActivity(activityEventId, paymentActivityType, {
+      visitorId: activityVisitorId,
+      orderNumber: payload?.orderNumber || null,
+      paymentId,
+      payload: {
+        ticket: payload?.priceName || "",
+        total: payload?.chargeAmount ?? payload?.amountSek ?? null,
+        email: payload?.email || payload?.items?.[0]?.email || ""
       }
-    } else if (payload.type === "premium") {
-      summary.orderType = "premium";
-      summary.unitPrice = premiumAmountFromPayload(payload);
-      if (payload.profile_id) {
-        const profileRow = await pool.query(
-          "SELECT first_name, last_name, organization FROM admin_user_profiles WHERE profile_id = $1",
-          [payload.profile_id]
-        );
-        const p = profileRow.rows[0];
-        if (p) {
-          summary.organization = String(p.organization ?? "").trim();
-          summary.firstName = String(p.first_name ?? "").trim();
-          summary.lastName = String(p.last_name ?? "").trim();
-        }
-      }
-    }
+    });
+  }
+}
 
-    const alreadyFulfilled = order.booking_id || (order.booking_ids && order.booking_ids.length > 0);
-    const previousPaymentStatus = String(order.status || "unknown").toLowerCase();
-    let fulfilledNow = false;
-    if (status === "paid" && !alreadyFulfilled) {
+async function syncPaymentOrder(paymentId) {
+  const orderResult = await pool.query(
+    "SELECT payment_id, payload, status, booking_id, booking_ids FROM payment_orders WHERE payment_id = $1",
+    [paymentId]
+  );
+  if (orderResult.rowCount === 0) {
+    return { found: false };
+  }
+
+  const order = orderResult.rows[0];
+  const payment = await mollie.payments.get(paymentId);
+  const status = payment.status || "unknown";
+  const payload = order.payload || {};
+  const previousPaymentStatus = String(order.status || "unknown").toLowerCase();
+  const alreadyFulfilled = orderIsFulfilled(order);
+  let fulfilledNow = false;
+  let amountMismatch = false;
+
+  if (status === "paid" && !alreadyFulfilled) {
+    const amountCheck = paymentAmountMatches(payment, payload, {
+      currency: MOLLIE_CURRENCY,
+      basPricePerEvent: BAS_PRICE_PER_EVENT
+    });
+    if (!amountCheck.ok) {
+      amountMismatch = true;
+      await pool.query("UPDATE payment_orders SET status = $1 WHERE payment_id = $2", [
+        "amount_mismatch",
+        paymentId
+      ]);
+      // eslint-disable-next-line no-console
+      console.error("Payment amount mismatch", {
+        paymentId,
+        expectedOre: amountCheck.expectedOre,
+        paidOre: amountCheck.paidOre,
+        paidCurrency: amountCheck.paidCurrency,
+        expectedCurrency: amountCheck.expectedCurrency
+      });
+    } else {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -5210,7 +5285,7 @@ app.get("/payments/verify", async (req, res) => {
           [paymentId]
         );
         const current = refreshed.rows[0];
-        const stillUnfulfilled = !current.booking_id && (!current.booking_ids || current.booking_ids.length === 0);
+        const stillUnfulfilled = current && !orderIsFulfilled(current);
         if (stillUnfulfilled) {
           const pay = current.payload;
           if (pay && pay.type === "premium" && pay.profile_id) {
@@ -5227,6 +5302,7 @@ app.get("/payments/verify", async (req, res) => {
               "UPDATE payment_orders SET status = $1, booking_id = -1 WHERE payment_id = $2",
               [status, paymentId]
             );
+            fulfilledNow = true;
 
             try {
               const profileRow = await client.query(
@@ -5390,11 +5466,239 @@ app.get("/payments/verify", async (req, res) => {
       } finally {
         client.release();
       }
-    } else {
-      await pool.query(
-        "UPDATE payment_orders SET status = $1 WHERE payment_id = $2",
-        [status, paymentId]
-      );
+    }
+  } else if (!amountMismatch) {
+    await pool.query(
+      "UPDATE payment_orders SET status = $1 WHERE payment_id = $2",
+      [status, paymentId]
+    );
+  }
+
+  if (!amountMismatch) {
+    try {
+      await logPaymentSyncActivity({
+        payload,
+        paymentId,
+        status,
+        previousPaymentStatus,
+        fulfilledNow
+      });
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error("Failed to log payment sync activity", error);
+    }
+  }
+
+  return {
+    found: true,
+    payment,
+    status,
+    payload,
+    previousPaymentStatus,
+    fulfilledNow,
+    amountMismatch
+  };
+}
+
+let paymentReconcileRunning = false;
+
+async function reconcileOpenPayments() {
+  if (!mollie || paymentReconcileRunning) return;
+  paymentReconcileRunning = true;
+  try {
+    const pending = await pool.query(
+      `
+        SELECT payment_id
+        FROM payment_orders
+        WHERE created_at > NOW() - interval '48 hours'
+          AND payment_id LIKE 'tr_%'
+          AND booking_id IS NULL
+          AND (booking_ids IS NULL OR cardinality(booking_ids) = 0)
+          AND COALESCE(status, '') NOT IN ('expired', 'canceled', 'cancelled', 'failed', 'amount_mismatch')
+        ORDER BY created_at ASC
+        LIMIT 25
+      `
+    );
+    for (const row of pending.rows) {
+      try {
+        await syncPaymentOrder(row.payment_id);
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error("Payment reconcile failed", row.payment_id, error);
+      }
+    }
+  } finally {
+    paymentReconcileRunning = false;
+  }
+}
+
+const startPaymentReconcile = () => {
+  if (!mollie) return;
+  reconcileOpenPayments().catch((error) => {
+    // eslint-disable-next-line no-console
+    console.error("Payment reconcile failed", error);
+  });
+  setInterval(() => {
+    reconcileOpenPayments().catch((error) => {
+      // eslint-disable-next-line no-console
+      console.error("Payment reconcile failed", error);
+    });
+  }, PAYMENT_RECONCILE_INTERVAL_MS);
+};
+
+app.get("/payments/verify", async (req, res) => {
+  if (!mollie) {
+    res.status(500).json({ ok: false, error: "MOLLIE_API_KEY is not set" });
+    return;
+  }
+  const token = String(req.query.token || "").trim();
+  if (!token) {
+    res.status(400).json({ ok: false, error: "Missing token" });
+    return;
+  }
+
+  try {
+    const orderResult = await pool.query(
+      "SELECT payment_id, payload, status, booking_id, booking_ids FROM payment_orders WHERE verify_token = $1",
+      [token]
+    );
+    if (orderResult.rowCount === 0) {
+      res.status(404).json({ ok: false, error: "Payment not found" });
+      return;
+    }
+
+    const order = orderResult.rows[0];
+    const paymentId = order.payment_id;
+    const sync = await syncPaymentOrder(paymentId);
+    if (!sync.found) {
+      res.status(404).json({ ok: false, error: "Payment not found" });
+      return;
+    }
+    if (sync.amountMismatch) {
+      res.status(409).json({ ok: false, error: "Betalt belopp matchar inte ordern." });
+      return;
+    }
+    const status = sync.status;
+    const payload = order.payload || {};
+    const isCart = Array.isArray(payload.items) && payload.items.length > 0;
+    const firstItem = isCart ? payload.items[0] : payload;
+    const sellerInfo = await getSellerInfoForEvent(firstItem?.eventId);
+
+    let ticketTotal = isCart
+      ? payload.items.reduce((s, p) => s + (p.discountedAmount ?? p.priceAmount ?? 0), 0)
+      : (firstItem?.discountedAmount ?? firstItem?.priceAmount ?? null);
+    let serviceFee = typeof payload.serviceFee === "number" ? payload.serviceFee : 0;
+    let totalPaid =
+      typeof ticketTotal === "number"
+        ? ticketTotal + serviceFee
+        : null;
+
+    const nameFromPayloadItem = (p) => {
+      const full = String(p?.name || "").trim();
+      if (full) return full;
+      return [p?.firstName, p?.lastName].filter(Boolean).join(" ").trim();
+    };
+    let names = isCart
+      ? (payload.items || []).map(nameFromPayloadItem).filter((n) => !!n)
+      : [nameFromPayloadItem(firstItem)].filter((n) => !!n);
+
+    // Särskild hantering för köp av Bas-eventkrediter där payload.type === "bas"
+    if (payload.type === "bas" && payload.quantity) {
+      const qty = Math.floor(Number(payload.quantity)) || 1;
+      const basTotal = qty * BAS_PRICE_PER_EVENT;
+      ticketTotal = basTotal;
+      serviceFee = 0;
+      totalPaid = basTotal;
+    } else if (payload.type === "premium") {
+      ticketTotal = premiumAmountFromPayload(payload);
+      serviceFee = 0;
+      totalPaid = ticketTotal;
+    }
+
+    let eventNameForSummary = "";
+    let vatExempt = false;
+    let vatRatePercent = 25;
+    if (payload.type !== "bas" && payload.type !== "premium") {
+      const eventId = firstItem?.eventId || (isCart && payload.items?.[0]?.eventId);
+      if (eventId) {
+        const eventRow = await pool.query("SELECT name FROM events WHERE id = $1", [eventId]);
+        eventNameForSummary = eventRow.rows[0]?.name || "";
+        const vatCtx = await getEventVatContext(eventId);
+        vatExempt = vatCtx.vatExempt;
+        vatRatePercent = vatCtx.vatRatePercent;
+      }
+    }
+
+    const summary = {
+      name: firstItem?.name || "",
+      names,
+      email: firstItem?.email || "",
+      eventName: eventNameForSummary,
+      ticket:
+        payload.type === "premium"
+          ? "Premium-abonnemang (1 år)"
+          : payload.type === "bas"
+          ? `Bas-eventkrediter (${payload.quantity || 1} st)`
+          : isCart
+            ? `${payload.items.length} st`
+            : (firstItem?.priceName || ""),
+      amount: ticketTotal,
+      discountPercent: firstItem?.discountPercent ?? 0,
+      total: totalPaid,
+      serviceFee,
+      sellerName: sellerInfo.name,
+      sellerOrgNumber: sellerInfo.orgNumber,
+      sellerAddress: sellerInfo.address,
+      issuerName: RECEIPT_ISSUER,
+      issuerOrgNumber: RECEIPT_SELLER_ORG_NUMBER,
+      issuerAddress: RECEIPT_SELLER_ADDRESS,
+      orderNumber: payload.orderNumber || null,
+      vatExempt,
+      vatRatePercent
+    };
+    if (payload.type !== "bas" && payload.type !== "premium") {
+      const vatBreakdown = calcReceiptVatBreakdown({
+        ticketAmount: ticketTotal,
+        serviceFee,
+        vatExempt,
+        vatRatePercent
+      });
+      summary.ticketVat = vatBreakdown.ticketVat;
+      summary.serviceFeeVat = vatBreakdown.serviceFeeVat;
+      summary.netAmount = vatBreakdown.netAmount;
+      summary.vatAmount = vatBreakdown.vatAmount;
+    }
+    if (payload.type === "bas") {
+      summary.orderType = "bas";
+      summary.quantity = payload.quantity;
+      summary.unitPrice = BAS_PRICE_PER_EVENT;
+      if (payload.profile_id) {
+        const profileRow = await pool.query(
+          "SELECT first_name, last_name, organization FROM admin_user_profiles WHERE profile_id = $1",
+          [payload.profile_id]
+        );
+        const p = profileRow.rows[0];
+        if (p) {
+          summary.organization = String(p.organization ?? "").trim();
+          summary.firstName = String(p.first_name ?? "").trim();
+          summary.lastName = String(p.last_name ?? "").trim();
+        }
+      }
+    } else if (payload.type === "premium") {
+      summary.orderType = "premium";
+      summary.unitPrice = premiumAmountFromPayload(payload);
+      if (payload.profile_id) {
+        const profileRow = await pool.query(
+          "SELECT first_name, last_name, organization FROM admin_user_profiles WHERE profile_id = $1",
+          [payload.profile_id]
+        );
+        const p = profileRow.rows[0];
+        if (p) {
+          summary.organization = String(p.organization ?? "").trim();
+          summary.firstName = String(p.first_name ?? "").trim();
+          summary.lastName = String(p.last_name ?? "").trim();
+        }
+      }
     }
 
     const linkedOrder = await pool.query(
@@ -5434,64 +5738,34 @@ app.get("/payments/verify", async (req, res) => {
       }
     }
 
-    const activityEventId = eventIdFromPaymentPayload(payload);
-    const activityVisitorId = normalizeVisitorId(payload.visitorId);
-    if (activityEventId && fulfilledNow) {
-      await logEventActivity(activityEventId, "payment_paid", {
-        visitorId: activityVisitorId,
-        orderNumber: payload.orderNumber || null,
-        paymentId,
-        payload: {
-          eventName: summary.eventName,
-          ticket: summary.ticket,
-          total: summary.total,
-          attendeeCount: summary.names?.length || 0,
-          email: summary.email || ""
-        }
-      });
-      if (linkedIds.length > 0) {
-        await logEventActivity(activityEventId, "booking_created", {
-          visitorId: activityVisitorId,
-          orderNumber: payload.orderNumber || null,
-          paymentId,
-          payload: {
-            bookingIds: linkedIds,
-            attendeeCount: linkedIds.length,
-            names: names.slice(0, 5)
-          }
-        });
-      }
-    } else if (activityEventId) {
-      const currentStatus = String(status || "unknown").toLowerCase();
-      if (previousPaymentStatus !== currentStatus && currentStatus !== "paid") {
-        const paymentActivityType =
-          currentStatus === "canceled" || currentStatus === "cancelled"
-            ? "payment_canceled"
-            : currentStatus === "expired"
-              ? "payment_expired"
-              : currentStatus === "failed"
-                ? "payment_failed"
-                : currentStatus === "open"
-                  ? "payment_open"
-                  : "payment_status";
-        await logEventActivity(activityEventId, paymentActivityType, {
-          visitorId: activityVisitorId,
-          orderNumber: payload.orderNumber || null,
-          paymentId,
-          payload: {
-            eventName: summary.eventName,
-            ticket: summary.ticket,
-            total: summary.total,
-            attendeeCount: summary.names?.length || 0,
-            email: summary.email || ""
-          }
-        });
-      }
-    }
-
     res.json({ ok: true, status, summary });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to verify payment" });
+  }
+});
+
+app.post("/payments/webhook", paymentWebhookLimiter, async (req, res) => {
+  const paymentId = parseMollieWebhookPaymentId(req.body);
+  if (!paymentId) {
+    res.status(400).send("Missing id");
+    return;
+  }
+  if (!mollie) {
+    res.status(500).send("Mollie is not configured");
+    return;
+  }
+  try {
+    await syncPaymentOrder(paymentId);
+    res.status(200).send("OK");
+  } catch (error) {
+    const statusCode = Number(error?.statusCode || error?.status || 0);
+    if (statusCode === 404) {
+      res.status(200).send("OK");
+      return;
+    }
+    // eslint-disable-next-line no-console
+    console.error("Payment webhook failed", paymentId, error);
+    res.status(500).send("Webhook failed");
   }
 });
 
@@ -6424,12 +6698,17 @@ app.post("/admin/payments/start-premium", requireAdmin, paymentLimiter, async (r
       res.status(500).json({ ok: false, error: "MOLLIE_API_KEY is not set" });
       return;
     }
-    const origin = (req.get("origin") || FRONTEND_URL || req.protocol + "://" + req.get("host") || "").replace(/\/$/, "");
-    const payment = await mollie.payments.create({
-      amount: { currency: MOLLIE_CURRENCY, value: amountSek.toFixed(2) },
-      description: `${profileId} Premium`,
-      redirectUrl: `${origin}/payment-status`
-    });
+    const redirectUrl = getPaymentStatusRedirectUrl(req, res);
+    if (!redirectUrl) {
+      return;
+    }
+    const payment = await mollie.payments.create(
+      molliePaymentCreatePayload({
+        amountValue: amountSek.toFixed(2),
+        description: `${profileId} Premium`,
+        redirectUrl
+      })
+    );
     const checkoutUrl = payment.getCheckoutUrl ? payment.getCheckoutUrl() : payment?._links?.checkout?.href;
     if (!checkoutUrl) {
       res.status(500).json({ ok: false, error: "Missing checkout URL" });
@@ -10708,15 +10987,18 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
   const labelFaq = typeof sectionLabelFaq === "string" ? sectionLabelFaq.trim() : "";
   const labelGallery = typeof sectionLabelGallery === "string" ? sectionLabelGallery.trim() : "";
   const labelFormButton = typeof sectionLabelFormButton === "string" ? sectionLabelFormButton.trim() : "";
-  const faqTextNormalized = typeof faqText === "string" ? faqText : "";
+  const faqTextNormalized = sanitizeEventHtml(typeof faqText === "string" ? faqText : "");
   const speakersLayoutNormalized = parseSpeakersLayout(speakersLayout);
   const translateDefaultLanguageNormalized = parseTranslateDefaultLanguage(translateDefaultLanguage);
   const galleryModeNormalized = parseGalleryMode(galleryMode);
   const formButtonWidthNormalized = parseFormButtonWidth(formButtonWidth);
   const labelSocial = typeof sectionLabelSocial === "string" ? sectionLabelSocial.trim() : "";
-  const socialInstagramUrlNormalized = normalizeSocialUrl(socialInstagramUrl);
-  const socialFacebookUrlNormalized = normalizeSocialUrl(socialFacebookUrl);
-  const socialLinkedinUrlNormalized = normalizeSocialUrl(socialLinkedinUrl);
+  const socialInstagramUrlNormalized = readHttpUrlOrReject(socialInstagramUrl, res);
+  if (socialInstagramUrlNormalized == null) return;
+  const socialFacebookUrlNormalized = readHttpUrlOrReject(socialFacebookUrl, res);
+  if (socialFacebookUrlNormalized == null) return;
+  const socialLinkedinUrlNormalized = readHttpUrlOrReject(socialLinkedinUrl, res);
+  if (socialLinkedinUrlNormalized == null) return;
   const socialIconStyleNormalized = parseSocialIconStyle(socialIconStyle);
   const socialIconShapeNormalized = parseSocialIconShape(socialIconShape);
   const socialCaptionNormalized =
@@ -10728,7 +11010,8 @@ app.put("/admin/sections", requireAdmin, async (req, res) => {
   const contactCityNormalized = trimContact(contactCity, 120);
   const contactPhoneNormalized = trimContact(contactPhone, 40);
   const contactEmailNormalized = trimContact(contactEmail, 200);
-  const contactWebsiteNormalized = trimContact(contactWebsite, 500);
+  const contactWebsiteNormalized = readHttpUrlOrReject(contactWebsite, res);
+  if (contactWebsiteNormalized == null) return;
   const contactNoteNormalized = trimContact(contactNote, 2000);
   const labelContact = trimContact(sectionLabelContact, 120);
   try {
@@ -11809,9 +12092,9 @@ app.post("/admin/program", requireAdmin, async (req, res) => {
         SELECT $3, $1, $2, pos FROM next_pos
         RETURNING id, time_text, description, created_at
       `,
-      [String(time || "").trim(), String(description || "").trim(), parsedEventId]
+      [sanitizeProgramHtml(time), sanitizeProgramHtml(description), parsedEventId]
     );
-    res.status(201).json({ ok: true, item: result.rows[0] });
+    res.status(201).json({ ok: true, item: sanitizeProgramItem(result.rows[0]) });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to save program item" });
   }
@@ -12243,7 +12526,8 @@ app.put("/admin/hero", requireAdmin, async (req, res) => {
   if (!parsedEventId) {
     return;
   }
-  if (!title || !bodyHtml) {
+  const sanitizedBodyHtml = sanitizeEventHtml(bodyHtml);
+  if (!title || !sanitizedBodyHtml) {
     res.status(400).json({ ok: false, error: "Missing required fields" });
     return;
   }
@@ -12255,9 +12539,16 @@ app.put("/admin/hero", requireAdmin, async (req, res) => {
         ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, body_html = EXCLUDED.body_html
         RETURNING title, body_html, image_url
       `,
-      [parsedEventId, String(title).trim(), String(bodyHtml)]
+      [parsedEventId, String(title).trim(), sanitizedBodyHtml]
     );
-    res.json({ ok: true, hero: result.rows[0] });
+    const hero = result.rows[0] || {};
+    res.json({
+      ok: true,
+      hero: {
+        ...hero,
+        body_html: sanitizeEventHtml(hero.body_html)
+      }
+    });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to update hero" });
   }
@@ -12329,6 +12620,7 @@ app.put(
   const { eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
     return;
   }
   if (!req.file) {
@@ -12339,7 +12631,7 @@ app.put(
     try {
       await assertHeroImageAspectRatio(req.file.path);
     } catch (aspectError) {
-      fs.unlink(req.file.path, () => {});
+      discardUploadedFile(req.file);
       res.status(400).json({ ok: false, error: aspectError.message });
       return;
     }
@@ -12372,7 +12664,8 @@ app.put(
       backgroundKind: parseHeroBackgroundKind(row.background_kind)
     });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to update hero image" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to update hero image");
   }
 });
 
@@ -12456,7 +12749,8 @@ app.put(
       return;
     }
     try {
-      const videoUrl = `/uploads/${req.file.filename}`;
+      const filename = await finalizeUploadedVideo(req.file);
+      const videoUrl = `/uploads/${filename}`;
       const existing = await pool.query(
         "SELECT video_url FROM hero_section WHERE event_id = $1",
         [parsedEventId]
@@ -12484,8 +12778,8 @@ app.put(
         backgroundKind: parseHeroBackgroundKind(row.background_kind)
       });
     } catch (error) {
-      if (req.file?.path) fs.unlink(req.file.path, () => {});
-      res.status(500).json({ ok: false, error: "Failed to update hero video" });
+      discardUploadedFile(req.file);
+      sendUploadFailure(res, error, "Failed to update hero video");
     }
   }
 );
@@ -12533,9 +12827,11 @@ app.post(
   const { name, bio, eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
     return;
   }
   if (!name || String(name).trim() === "") {
+    discardUploadedFile(req.file);
     res.status(400).json({ ok: false, error: "Missing required fields" });
     return;
   }
@@ -12559,7 +12855,8 @@ app.post(
     );
     res.status(201).json({ ok: true, speaker: result.rows[0] });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to save speaker" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to save speaker");
   }
 });
 
@@ -12571,10 +12868,16 @@ app.post(
   const { name, url, eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
     return;
   }
   if (!req.file) {
     res.status(400).json({ ok: false, error: "Missing image" });
+    return;
+  }
+  const safeUrl = readHttpUrlOrReject(url, res);
+  if (safeUrl == null) {
+    discardUploadedFile(req.file);
     return;
   }
   try {
@@ -12588,11 +12891,12 @@ app.post(
         WHERE event_id = $1
         RETURNING id, name, image_url, url, position, created_at
       `,
-      [parsedEventId, String(name || "").trim(), imageUrl, String(url || "").trim()]
+      [parsedEventId, String(name || "").trim(), imageUrl, safeUrl]
     );
-    res.status(201).json({ ok: true, partner: result.rows[0] });
+    res.status(201).json({ ok: true, partner: sanitizePartner(result.rows[0]) });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to save partner" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to save partner");
   }
 });
 
@@ -12605,9 +12909,11 @@ app.put(
   const { name, bio, eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
     return;
   }
   if (!name || String(name).trim() === "") {
+    discardUploadedFile(req.file);
     res.status(400).json({ ok: false, error: "Missing required fields" });
     return;
   }
@@ -12617,6 +12923,7 @@ app.put(
       [id, parsedEventId]
     );
     if (existing.rowCount === 0) {
+      discardUploadedFile(req.file);
       res.status(404).json({ ok: false, error: "Speaker not found" });
       return;
     }
@@ -12636,7 +12943,8 @@ app.put(
     }
     res.json({ ok: true, speaker: result.rows[0] });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to update speaker" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to update speaker");
   }
 });
 
@@ -12649,6 +12957,12 @@ app.put(
   const { name, url, eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
+    return;
+  }
+  const safeUrl = readHttpUrlOrReject(url, res);
+  if (safeUrl == null) {
+    discardUploadedFile(req.file);
     return;
   }
   try {
@@ -12657,6 +12971,7 @@ app.put(
       [id, parsedEventId]
     );
     if (existing.rowCount === 0) {
+      discardUploadedFile(req.file);
       res.status(404).json({ ok: false, error: "Partner not found" });
       return;
     }
@@ -12668,14 +12983,15 @@ app.put(
     }
     const result = await pool.query(
       "UPDATE partners SET name = $1, image_url = $2, url = $3 WHERE id = $4 AND event_id = $5 RETURNING id, name, image_url, url, position, created_at",
-      [String(name || "").trim(), nextImage, String(url || "").trim(), id, parsedEventId]
+      [String(name || "").trim(), nextImage, safeUrl, id, parsedEventId]
     );
     if (req.file && previousImage && previousImage !== nextImage) {
       unlinkUploadFile(previousImage);
     }
-    res.json({ ok: true, partner: result.rows[0] });
+    res.json({ ok: true, partner: sanitizePartner(result.rows[0]) });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to update partner" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to update partner");
   }
 });
 
@@ -12726,6 +13042,7 @@ app.post(
   const { eventId } = req.body || {};
   const parsedEventId = await ensureEventOwnership(eventId, req.userId, res);
   if (!parsedEventId) {
+    discardUploadedFile(req.file);
     return;
   }
   if (!req.file) {
@@ -12739,7 +13056,7 @@ app.post(
     );
     const currentCount = countResult.rows[0]?.count ?? 0;
     if (currentCount >= MAX_GALLERY_IMAGES_PER_EVENT) {
-      unlinkUploadFile(`/uploads/${req.file.filename}`);
+      discardUploadedFile(req.file);
       res.status(400).json({
         ok: false,
         error: `Max ${MAX_GALLERY_IMAGES_PER_EVENT} bilder per event.`,
@@ -12769,7 +13086,8 @@ app.post(
       maxGalleryImages: MAX_GALLERY_IMAGES_PER_EVENT
     });
   } catch (error) {
-    res.status(500).json({ ok: false, error: "Failed to save gallery image" });
+    discardUploadedFile(req.file);
+    sendUploadFailure(res, error, "Failed to save gallery image");
   }
 });
 
@@ -13368,13 +13686,13 @@ app.put("/admin/program/:id", requireAdmin, async (req, res) => {
   try {
     const result = await pool.query(
       "UPDATE program_items SET time_text = $1, description = $2 WHERE id = $3 AND event_id = $4 RETURNING id, time_text, description, created_at",
-      [String(time || "").trim(), String(description || "").trim(), id, parsedEventId]
+      [sanitizeProgramHtml(time), sanitizeProgramHtml(description), id, parsedEventId]
     );
     if (result.rowCount === 0) {
       res.status(404).json({ ok: false, error: "Program item not found" });
       return;
     }
-    res.json({ ok: true, item: result.rows[0] });
+    res.json({ ok: true, item: sanitizeProgramItem(result.rows[0]) });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Failed to update program item" });
   }
@@ -16475,13 +16793,13 @@ async function loadEventAnalytics(eventId, query) {
         partnerClicks: (partnerClickResult.rows || []).map((row) => ({
           id: row.id,
           name: row.name || "",
-          url: row.url || "",
+          url: normalizeHttpUrl(row.url || ""),
           periodClicks: Number(row.period_clicks) || 0,
           totalClicks: Number(row.total_clicks) || 0
         })),
         socialClicks: (socialClickResult.rows || []).map((row) => ({
           platform: row.platform,
-          url: row.url || "",
+          url: normalizeHttpUrl(row.url || ""),
           periodClicks: Number(row.period_clicks) || 0,
           totalClicks: Number(row.total_clicks) || 0
         })),
@@ -17758,6 +18076,7 @@ waitForDatabase(pool)
     startHealthMonitor(pool);
     startUploadsBackup(UPLOAD_DIR);
     startActivityLogRetention();
+    startPaymentReconcile();
     app.listen(PORT, () => {
       // eslint-disable-next-line no-console
       console.log(`Backend listening on http://localhost:${PORT}`);
