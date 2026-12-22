@@ -85,6 +85,45 @@ export function sanitizeProgramHtml(value) {
   return sanitizeEventHtml(raw);
 }
 
+const CONFIRMATION_NOTE_CONFIG = {
+  ALLOWED_TAGS: ["p", "br", "div", "span", "b", "strong", "i", "em", "u", "ul", "ol", "li"],
+  ALLOWED_ATTR: [],
+  ALLOW_DATA_ATTR: false
+};
+
+const CONFIRMATION_HTML_TAG = /<\/?(?:p|br|div|span|b|strong|i|em|u|ul|ol|li)\b/i;
+
+const escapeConfirmationHtml = (value) =>
+  String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export function confirmationNoteLooksLikeHtml(value) {
+  return CONFIRMATION_HTML_TAG.test(String(value || ""));
+}
+
+export function confirmationNoteToEditorHtml(value) {
+  const raw = String(value ?? "");
+  if (!raw.trim()) return "";
+  if (confirmationNoteLooksLikeHtml(raw)) {
+    return sanitizeConfirmationNoteHtml(raw);
+  }
+  return escapeConfirmationHtml(raw).replace(/\r\n|\r|\n/g, "<br>");
+}
+
+export function sanitizeConfirmationNoteHtml(value) {
+  ensureSanitizeHook();
+  const raw = String(value ?? "");
+  const html = confirmationNoteLooksLikeHtml(raw)
+    ? raw
+    : escapeConfirmationHtml(raw).replace(/\r\n|\r|\n/g, "<br>");
+  const sanitized = DOMPurify.sanitize(html, CONFIRMATION_NOTE_CONFIG).trim();
+  const text = sanitized.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim();
+  return text ? sanitized : "";
+}
+
 export function normalizeHttpUrl(value) {
   const trimmed = String(value ?? "").trim();
   if (!trimmed) return "";

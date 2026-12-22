@@ -71,6 +71,76 @@ export function sanitizeProgramHtml(value) {
   return sanitizeEventHtml(raw);
 }
 
+const CONFIRMATION_NOTE_OPTIONS = {
+  allowedTags: ["p", "br", "div", "span", "b", "strong", "i", "em", "u", "ul", "ol", "li"],
+  allowedAttributes: {},
+  allowedSchemes: []
+};
+
+const CONFIRMATION_HTML_TAG = /<\/?(?:p|br|div|span|b|strong|i|em|u|ul|ol|li)\b/i;
+
+const escapeConfirmationHtml = (value) =>
+  String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export function confirmationNoteLooksLikeHtml(value) {
+  return CONFIRMATION_HTML_TAG.test(String(value || ""));
+}
+
+export function sanitizeConfirmationNoteHtml(value) {
+  const raw = String(value ?? "");
+  const html = confirmationNoteLooksLikeHtml(raw)
+    ? raw
+    : escapeConfirmationHtml(raw).replace(/\r\n|\r|\n/g, "<br>");
+  const sanitized = sanitizeHtml(html, CONFIRMATION_NOTE_OPTIONS).trim();
+  const text = sanitized.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim();
+  return text ? sanitized : "";
+}
+
+const decodeConfirmationEntities = (value) =>
+  String(value || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"');
+
+const stripConfirmationTags = (value) => decodeConfirmationEntities(String(value || "").replace(/<[^>]+>/g, ""));
+
+export function confirmationNoteToPlainText(value) {
+  const html = sanitizeConfirmationNoteHtml(value);
+  if (!html) return "";
+  const withLists = html.replace(/<(ul|ol)[^>]*>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => {
+    let index = 0;
+    const items = String(inner || "").replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, item) => {
+      index += 1;
+      const prefix = String(tag).toLowerCase() === "ol" ? `${index}. ` : "• ";
+      return `${prefix}${stripConfirmationTags(item).trim()}\n`;
+    });
+    return `\n${items}`;
+  });
+  return decodeConfirmationEntities(
+    withLists
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div)>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+  )
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function confirmationNoteToEmailHtml(value) {
+  const html = sanitizeConfirmationNoteHtml(value);
+  if (!html) return "";
+  return html
+    .replace(/<p>/gi, '<p style="margin:0 0 8px;">')
+    .replace(/<ul>/gi, '<ul style="margin:0 0 12px;padding-left:20px;">')
+    .replace(/<ol>/gi, '<ol style="margin:0 0 12px;padding-left:20px;">');
+}
+
 export function sanitizeProgramItem(row) {
   if (!row) return row;
   return {

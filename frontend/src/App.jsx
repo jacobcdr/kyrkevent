@@ -28,9 +28,12 @@ import { getOrCreateVisitorId } from "./visitorId";
 import { HOME, SITE_ORIGIN, findSitePage, setCanonical, setMetaDescription, setMetaRobots } from "../siteSeo.js";
 import { AboutKyrkeventPage, LandingDetails, LandingHero, LandingPricing, SiteFooter } from "./SitePages.jsx";
 import { HelpQuickGuide } from "./HelpQuickGuide";
+import ConfirmationEmailPreview from "./ConfirmationEmailPreview";
+import ConfirmationNoteEditor from "./ConfirmationNoteEditor";
 import {
   normalizeEditorLink,
   normalizeHttpUrl,
+  sanitizeConfirmationNoteHtml,
   sanitizeEventHtml,
   sanitizeProgramHtml
 } from "./sanitizeEventHtml";
@@ -2238,7 +2241,7 @@ const SETTINGS_TAB_HELP = {
       },
       {
         title: "Text i bekräftelsemail",
-        text: "är en valfri text som läggs till längst ned i bekräftelsen, både för vanliga anmälningar och biljetter. Formulärval som du tar med i mailet visas under texten."
+        text: "är en valfri text som visas efter hälsningen i bekräftelsen, både för vanliga anmälningar och biljetter. Du kan formatera med fetstil, kursiv, understrykning, punktlista och numrering. Formulärval som du tar med i mailet visas under texten. Förhandsvisningen visar ett exempel på utskicket."
       },
       {
         title: "Bild och video",
@@ -4693,6 +4696,8 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
     return false;
   };
   const [eventName, setEventName] = useState("");
+  const [checkedInCount, setCheckedInCount] = useState(null);
+  const [ticketCount, setTicketCount] = useState(null);
   const [cameraError, setCameraError] = useState("");
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -4709,6 +4714,42 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
     () => `admin-checkin-qr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}`,
     []
   );
+
+  const applyCheckInCounts = (data) => {
+    const checkedIn = Number(data?.checkedIn);
+    const total = Number(data?.total);
+    if (!Number.isFinite(checkedIn) || !Number.isFinite(total)) {
+      return false;
+    }
+    setCheckedInCount(checkedIn);
+    setTicketCount(total);
+    return true;
+  };
+
+  const refreshCheckInCounts = async () => {
+    if (!token || !eventId) {
+      return;
+    }
+    try {
+      const res = await fetch(checkInEndpoint("stats"), {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      if (sessionRejected(res, data)) {
+        return;
+      }
+      if (data?.ok) {
+        applyCheckInCounts(data);
+      }
+    } catch {
+      /* Räknaren får stå kvar på senaste kända värde. */
+    }
+  };
 
   const showToast = (message, ms = 2800, ok = false) => {
     if (toastTimerRef.current) {
@@ -4767,6 +4808,26 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
       document.title = SITE_TITLE;
     };
   }, []);
+
+  useEffect(() => {
+    if (!token || !eventId) {
+      return;
+    }
+    void refreshCheckInCounts();
+    const timer = window.setInterval(() => {
+      void refreshCheckInCounts();
+    }, 8000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshCheckInCounts();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [token, eventId, linkMode, linkToken]);
 
   const resumeScanner = () => {
     const scanner = html5Ref.current;
@@ -4996,6 +5057,9 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
       } else {
         const n = data.count ?? bookingIds.length;
         showToast(n > 1 ? `Incheckade (${n})` : "Incheckad", 1400, true);
+        if (!applyCheckInCounts(data)) {
+          void refreshCheckInCounts();
+        }
       }
     } catch {
       showToast("Nätverksfel");
@@ -5052,6 +5116,15 @@ function AdminCheckInPage({ linkToken = "", sessionToken = "", presetEventName =
       <header className="admin-checkin-header">
         <h1>Incheckning</h1>
         {eventName ? <p className="admin-checkin-event-name">{eventName}</p> : null}
+        <div className="admin-checkin-count" aria-live="polite">
+          <span className="admin-checkin-count__label">Incheckade</span>
+          <strong className="admin-checkin-count__value">
+            {checkedInCount == null ? "–" : checkedInCount}
+          </strong>
+          {ticketCount != null ? (
+            <span className="admin-checkin-count__total">av {ticketCount}</span>
+          ) : null}
+        </div>
         <p className="muted admin-checkin-hint">
           Håll biljettens QR-kod i kameran, eller sök manuellt nedan. Gäller endast detta event.
         </p>
@@ -20344,53 +20417,77 @@ const AdminPage = () => {
               ) : null}
               <div className="section">
                 <h2>Text i bekräftelsemail</h2>
-                <p className="field-hint" style={{ marginBottom: "0.5rem" }}>
-                  Den här texten läggs till längst ned i bekräftelsemailet vid anmälan – både för
-                  gratisanmälningar och biljetter med pris. Formulärval som du inkluderar visas direkt under texten.
-                </p>
-                <label className="field">
-                  <span className="field-label">Tillvalstext</span>
-                  <textarea
-                    value={eventConfirmationNoteInput}
-                    onChange={(e) => setEventConfirmationNoteInput(e.target.value)}
-                    rows={4}
-                    placeholder="Till exempel praktisk information, kontaktuppgifter eller annan viktig info som ska finnas i bekräftelsemailet."
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="button"
-                  style={{ marginTop: "0.5rem" }}
-                  disabled={!token || !selectedEventId}
-                  onClick={async () => {
-                    if (!token || !selectedEventId) return;
-                    try {
-                      const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}`, {
-                        method: "PUT",
-                        headers: {
-                          "Content-Type": "application/json",
-                          Authorization: `Bearer ${token}`
-                        },
-                        body: JSON.stringify({
-                          theme: selectedEvent?.theme || "default",
-                          confirmationNote: eventConfirmationNoteInput
-                        })
-                      });
-                      if (!response.ok) {
-                        const data = await response.json().catch(() => ({}));
-                        throw new Error(data.error || "Kunde inte spara texten.");
-                      }
-                      const data = await response.json();
-                      if (data?.event) {
-                        applySavedEvent(data.event);
-                      }
-                    } catch (err) {
-                      setStatusMessage(err?.message || "Kunde inte spara texten för bekräftelsemail.");
+                <div className="confirmation-email-settings">
+                  <div className="confirmation-email-settings__editor">
+                    <p className="field-hint" style={{ marginBottom: "0.5rem" }}>
+                      Den här texten visas efter hälsningen i bekräftelsemailet vid anmälan – både för
+                      gratisanmälningar och biljetter med pris. Formulärval som du inkluderar visas direkt under texten.
+                    </p>
+                    <ConfirmationNoteEditor
+                      value={eventConfirmationNoteInput}
+                      eventId={selectedEventId}
+                      onChange={setEventConfirmationNoteInput}
+                    />
+                    <button
+                      type="button"
+                      className="button"
+                      style={{ marginTop: "0.5rem" }}
+                      disabled={!token || !selectedEventId}
+                      onClick={async () => {
+                        if (!token || !selectedEventId) return;
+                        try {
+                          const response = await fetch(`${API_BASE}/admin/events/${selectedEventId}`, {
+                            method: "PUT",
+                            headers: {
+                              "Content-Type": "application/json",
+                              Authorization: `Bearer ${token}`
+                            },
+                            body: JSON.stringify({
+                              theme: selectedEvent?.theme || "default",
+                              confirmationNote: sanitizeConfirmationNoteHtml(eventConfirmationNoteInput)
+                            })
+                          });
+                          if (!response.ok) {
+                            const data = await response.json().catch(() => ({}));
+                            throw new Error(data.error || "Kunde inte spara texten.");
+                          }
+                          const data = await response.json();
+                          if (data?.event) {
+                            applySavedEvent(data.event);
+                          }
+                        } catch (err) {
+                          setStatusMessage(err?.message || "Kunde inte spara texten för bekräftelsemail.");
+                        }
+                      }}
+                    >
+                      Spara text
+                    </button>
+                  </div>
+                  <ConfirmationEmailPreview
+                    confirmationNote={eventConfirmationNoteInput}
+                    eventName={selectedEvent?.name}
+                    prices={pricesAdmin}
+                    customFields={customFieldsAdmin}
+                    sellerName={
+                      isAssistingOrganizationEvent
+                        ? assistOrgLabel
+                        : isSharedWithMeEvent
+                          ? sharedSelectedEvent?.sharedByOrganization || ""
+                          : profileForm.organization
                     }
-                  }}
-                >
-                  Spara text
-                </button>
+                    sellerOrgNumber={
+                      isAssistingOrganizationEvent || isSharedWithMeEvent ? "" : profileForm.orgNumber
+                    }
+                    vatExempt={
+                      isAssistingOrganizationEvent
+                        ? assistOwnerVatExempt === true
+                        : isSharedWithMeEvent
+                          ? sharedSelectedEvent?.ownerVatExempt === true
+                          : profileForm.vatExempt === true
+                    }
+                    vatRatePercent={savedEventVatRate}
+                  />
+                </div>
               </div>
               <div className="section">
                 <h2>Bild och video</h2>

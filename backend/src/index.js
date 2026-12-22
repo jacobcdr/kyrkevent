@@ -72,6 +72,9 @@ import {
 } from "./sieExport.js";
 import {
   normalizeHttpUrl,
+  confirmationNoteToEmailHtml,
+  confirmationNoteToPlainText,
+  sanitizeConfirmationNoteHtml,
   sanitizeEventHtml,
   sanitizePartner,
   sanitizeProgramHtml,
@@ -1717,6 +1720,25 @@ const mapCheckInMatchRow = (row, formFields = []) => ({
   formAnswers: checkInFormAnswers(row.custom_fields, formFields)
 });
 
+const loadCheckInCounts = async (eventId) => {
+  const result = await pool.query(
+    `
+      SELECT
+        COUNT(*) FILTER (WHERE checked_in_at IS NOT NULL)::int AS checked_in,
+        COUNT(*)::int AS total
+      FROM bookings
+      WHERE event_id = $1
+        AND voided_at IS NULL
+        AND LOWER(payment_status) IN ('paid', 'manual', 'external')
+    `,
+    [eventId]
+  );
+  return {
+    checkedIn: result.rows[0]?.checked_in ?? 0,
+    total: result.rows[0]?.total ?? 0
+  };
+};
+
 const loadCheckInFormFields = async (eventId) => {
   const result = await pool.query(
     `
@@ -2373,17 +2395,8 @@ const buildReceiptEmail = ({
       ? String(orderNumberPayload).trim()
       : formatOrderNumber(createdDate);
 
-  const confirmationNote =
-    eventConfirmationNote && String(eventConfirmationNote).trim()
-      ? String(eventConfirmationNote).trim()
-      : "";
-
-  const confirmationNoteHtml = confirmationNote
-    ? confirmationNote
-        .split(/\r?\n/)
-        .map((part) => (part === "" ? "&nbsp;" : part))
-        .join("<br/>")
-    : "";
+  const confirmationNote = confirmationNoteToPlainText(eventConfirmationNote);
+  const confirmationNoteHtml = confirmationNoteToEmailHtml(eventConfirmationNote);
 
   const confirmationChoiceLines = Array.isArray(confirmationChoices)
     ? confirmationChoices.map((line) => String(line || "").trim()).filter(Boolean)
@@ -2440,7 +2453,7 @@ const buildReceiptEmail = ({
     const html = `
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${name || ""}!</p>
-      ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationNoteHtml ? `<div style="margin:0 0 16px;">${confirmationNoteHtml}</div>` : ""}
       ${confirmationChoicesHtml}
       <p>${eventName ? `Tack för din anmälan till <strong>${eventName}</strong>.` : "Tack för din anmälan."}</p>
       <p>Det här är en bekräftelse. Kvitto ges separat av arrangören.</p>
@@ -2490,7 +2503,7 @@ const buildReceiptEmail = ({
     const html = `
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${name || ""}!</p>
-      ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationNoteHtml ? `<div style="margin:0 0 16px;">${confirmationNoteHtml}</div>` : ""}
       ${confirmationChoicesHtml}
       <p>${eventName ? `Tack för din anmälan till <strong>${eventName}</strong>.` : "Tack för din anmälan."}</p>
       <table style="border-collapse: collapse; width: 100%; max-width: 520px;">
@@ -2584,7 +2597,7 @@ const buildReceiptEmail = ({
   const html = `
     <div style="font-family: Arial, sans-serif; color:#111827;">
       <p>Hej ${name || ""}!</p>
-      ${confirmationNoteHtml ? `<p>${confirmationNoteHtml}</p>` : ""}
+      ${confirmationNoteHtml ? `<div style="margin:0 0 16px;">${confirmationNoteHtml}</div>` : ""}
       ${confirmationChoicesHtml}
       <p>Tack för din bokning. Här är ditt kvitto för hela bokningen (har du flera biljetter, är de inkluderade i kvittot nedan):</p>
       <table style="border-collapse: collapse; width: 100%; max-width: 520px;">
@@ -11703,7 +11716,7 @@ app.put("/admin/events/:id", requireAdmin, async (req, res) => {
     }
   }
   const confirmationNoteValue =
-    confirmationNote === undefined ? null : String(confirmationNote || "").trim();
+    confirmationNote === undefined ? null : sanitizeConfirmationNoteHtml(confirmationNote);
   let vatRatePercentValue = null;
   if (vatRatePercentBody !== undefined) {
     const ownerForVat = await pool.query("SELECT user_id FROM events WHERE id = $1", [eventId]);
@@ -14917,6 +14930,16 @@ async function sendCheckInSearch(res, eventId, body) {
   }
 }
 
+async function sendCheckInStats(res, eventId) {
+  try {
+    const counts = await loadCheckInCounts(eventId);
+    res.json({ ok: true, ...counts });
+  } catch (error) {
+    console.error("GET check-in stats error:", error);
+    res.status(500).json({ ok: false, error: "Kunde inte läsa incheckningsantalet." });
+  }
+}
+
 async function sendCheckInConfirm(res, eventId, body) {
   try {
     const bodyIds = body?.bookingIds;
@@ -14945,10 +14968,17 @@ async function sendCheckInConfirm(res, eventId, body) {
       res.status(404).json({ ok: false, error: "En eller fler bokningar hittades inte för detta event." });
       return;
     }
+    let counts = {};
+    try {
+      counts = await loadCheckInCounts(eventId);
+    } catch {
+      counts = {};
+    }
     res.json({
       ok: true,
       count: result.rowCount,
-      rows: result.rows.map((row) => ({ id: row.id, checkedInAt: row.checked_in_at }))
+      rows: result.rows.map((row) => ({ id: row.id, checkedInAt: row.checked_in_at })),
+      ...counts
     });
   } catch (error) {
     res.status(500).json({ ok: false, error: "Kunde inte checka in." });
@@ -14961,10 +14991,16 @@ const runOwnedCheckIn = async (req, res, send) => {
   await send(res, eventId, req.body);
 };
 
+app.get("/admin/events/:eventId/check-in/stats", requireAdmin, async (req, res) => {
+  const eventId = await ensureEventOwnership(req.params.eventId, req.userId, res);
+  if (!eventId) return;
+  await sendCheckInStats(res, eventId);
+});
 app.post("/admin/events/:eventId/check-in/scan", requireAdmin, (req, res) => runOwnedCheckIn(req, res, sendCheckInScan));
 app.post("/admin/events/:eventId/check-in/search", requireAdmin, (req, res) => runOwnedCheckIn(req, res, sendCheckInSearch));
 app.post("/admin/events/:eventId/check-in/confirm", requireAdmin, (req, res) => runOwnedCheckIn(req, res, sendCheckInConfirm));
 
+app.get("/check-in/:token/stats", requireCheckInSession, (req, res) => sendCheckInStats(res, req.checkInEventId));
 app.post("/check-in/:token/scan", requireCheckInSession, (req, res) => sendCheckInScan(res, req.checkInEventId, req.body));
 app.post("/check-in/:token/search", requireCheckInSession, (req, res) => sendCheckInSearch(res, req.checkInEventId, req.body));
 app.post("/check-in/:token/confirm", requireCheckInSession, (req, res) => sendCheckInConfirm(res, req.checkInEventId, req.body));
